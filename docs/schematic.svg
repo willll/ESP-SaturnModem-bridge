@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <title>Saturn modem bridge schematic</title>
+  <rect width="1240" height="700" fill="#fff"/>
+  <style>
+    .w { stroke: #222; stroke-width: 2; fill: none; }
+    .lead { stroke: #1565c0; stroke-width: 2.5; fill: none; }
+    .cable { stroke: #777; stroke-width: 7; fill: none; }
+    .box { stroke: #222; stroke-width: 2; fill: #f4f6fb; }
+    .mod { stroke: #555; stroke-width: 2; stroke-dasharray: 8 5; fill: #fffaf0; }
+    .pin { font-size: 12px; fill: #222; }
+    .ref { font-weight: bold; font-size: 15px; }
+    .net { font-size: 13px; fill: #b3261e; font-weight: bold; }
+    .note { font-size: 12px; fill: #555; }
+    .dot { fill: #222; }
+  </style>
+
+  <text x="20" y="32" font-size="20" font-weight="bold">Saturn modem bridge: schematic</text>
+  <text x="20" y="54" class="note">Dots are connections. Left: the bridge board, inducer included. Right: the modem, with one cut trace (see willll.github.io/ssmodem_part1).</text>
+
+  <!-- ================= Bridge board ================= -->
+  <path class="w" d="M260 100 H560"/>
+  <text x="270" y="92" class="net">+5V</text>
+  <path class="w" d="M260 450 H360"/>
+  <text x="270" y="470" class="net">GND</text>
+
+  <!-- U1 ESP32-S3 DevKit -->
+  <rect class="box" x="60" y="140" width="170" height="270" rx="6"/>
+  <text x="72" y="164" class="ref">U1</text>
+  <text x="72" y="182" class="pin">ESP32-S3 DevKit</text>
+  <text x="72" y="198" class="pin">N16R8</text>
+  <text x="222" y="185" class="pin" text-anchor="end">5V</text>
+  <text x="222" y="255" class="pin" text-anchor="end">GPIO19 (D-)</text>
+  <text x="222" y="295" class="pin" text-anchor="end">GPIO20 (D+)</text>
+  <text x="222" y="375" class="pin" text-anchor="end">GND</text>
+  <text x="72" y="395" class="pin">COM USB-C</text>
+  <path class="w" d="M60 390 H30"/>
+  <text x="26" y="430" class="note">5V 2A charger</text>
+  <text x="26" y="446" class="note">into COM port</text>
+  <path class="w" d="M230 180 H260 V100"/>
+  <circle class="dot" cx="260" cy="100" r="4"/>
+  <path class="w" d="M230 370 H260 V450"/>
+  <path class="w" d="M230 250 H400"/>
+  <path class="w" d="M230 290 H400"/>
+  <text x="315" y="275" class="note" text-anchor="middle">twisted pair, &lt; 10 cm</text>
+
+  <!-- J1 USB-A -->
+  <rect class="box" x="400" y="190" width="120" height="200" rx="6"/>
+  <text x="460" y="180" class="ref" text-anchor="middle">J1 USB-A</text>
+  <text x="408" y="215" class="pin">1 VBUS</text>
+  <text x="408" y="255" class="pin">2 D-</text>
+  <text x="408" y="295" class="pin">3 D+</text>
+  <text x="408" y="375" class="pin">4 GND</text>
+  <path class="w" d="M400 210 H360 V100"/>
+  <circle class="dot" cx="360" cy="100" r="4"/>
+  <path class="w" d="M400 370 H360 V450"/>
+
+  <!-- C1 1000uF, +5V to ground -->
+  <path class="w" d="M560 100 V140"/>
+  <path class="w" d="M540 140 H580"/>
+  <path class="w" d="M540 158 Q560 146 580 158"/>
+  <path class="w" d="M560 152 V180 M546 180 H574 M551 186 H569 M556 192 H564"/>
+  <text x="530" y="140" font-size="14">+</text>
+  <text x="590" y="140" class="ref">C1</text>
+  <text x="590" y="156" class="pin">1000µF 10V</text>
+
+  <!-- U3 step-up, on the bridge board -->
+  <text x="440" y="534" class="net" text-anchor="end">+5V</text>
+  <path class="w" d="M445 530 H480"/>
+  <path class="w" d="M480 590 H455 V610 M441 610 H469 M446 616 H464 M451 622 H459"/>
+  <rect class="box" x="480" y="505" width="140" height="110" rx="6"/>
+  <text x="550" y="556" class="ref" text-anchor="middle">U3 step-up</text>
+  <text x="550" y="574" class="pin" text-anchor="middle">set to 9V</text>
+  <text x="486" y="534" class="pin">IN+</text>
+  <text x="486" y="594" class="pin">IN-</text>
+  <text x="614" y="534" class="pin" text-anchor="end">OUT+</text>
+  <text x="614" y="594" class="pin" text-anchor="end">OUT-</text>
+  <text x="550" y="634" class="note" text-anchor="middle">IN- and OUT- are common</text>
+
+  <!-- OUT+ to C2 + and J2 pin 2 -->
+  <path class="w" d="M620 530 H780"/>
+  <circle class="dot" cx="720" cy="530" r="4"/>
+  <path class="w" d="M720 530 V552"/>
+  <path class="w" d="M700 552 H740"/>
+  <path class="w" d="M700 570 Q720 558 740 570"/>
+  <path class="w" d="M720 564 V590"/>
+  <text x="704" y="547" font-size="14">+</text>
+  <text x="690" y="518" class="ref" text-anchor="end">C2</text>
+  <text x="696" y="518" class="pin">0.47µF 50V</text>
+  <!-- OUT- through R1 to C2 - and J2 pin 1 -->
+  <path class="w" d="M620 590 h10 l5 -9 l10 18 l10 -18 l10 18 l10 -18 l10 18 l5 -9 h10 H780"/>
+  <text x="665" y="618" class="ref" text-anchor="middle">R1</text>
+  <text x="665" y="634" class="pin" text-anchor="middle">330Ω</text>
+  <circle class="dot" cx="720" cy="590" r="4"/>
+
+  <!-- J2 2-pin header for the lead -->
+  <rect class="box" x="780" y="505" width="60" height="110" rx="6"/>
+  <text x="810" y="497" class="ref" text-anchor="middle">J2</text>
+  <text x="786" y="534" class="pin">2</text>
+  <text x="786" y="594" class="pin">1</text>
+  <text x="810" y="634" class="note" text-anchor="middle">2-pin JST</text>
+
+  <!-- USB cable from J1 to the modem -->
+  <path class="cable" d="M520 300 H960 V190"/>
+  <text x="690" y="290" class="note" text-anchor="middle">modem's USB plug (5V, D-, D+, GND)</text>
+
+  <!-- ================= U2 modem ================= -->
+  <rect class="mod" x="870" y="72" width="355" height="580" rx="10"/>
+  <text x="885" y="640" class="ref">U2 RD02-D400</text>
+
+  <rect class="box" x="890" y="95" width="120" height="95" rx="6"/>
+  <text x="898" y="122" class="pin" font-weight="bold">Modem</text>
+  <text x="898" y="139" class="pin">circuit</text>
+  <text x="1004" y="124" class="pin" text-anchor="end">line B</text>
+  <text x="1004" y="164" class="pin" text-anchor="end">line A</text>
+
+  <!-- line B straight through, line A (RJ11 pin 3) cut -->
+  <path class="w" d="M1010 120 H1120"/>
+  <path class="w" d="M1010 160 H1040"/>
+  <path class="w" d="M1078 160 H1120"/>
+  <path d="M1051 150 L1067 170 M1051 170 L1067 150" stroke="#b3261e" stroke-width="2.5"/>
+  <text x="1059" y="144" class="net" text-anchor="middle">cut</text>
+  <circle class="dot" cx="1040" cy="160" r="4"/>
+  <circle class="dot" cx="1090" cy="160" r="4"/>
+  <text x="1036" y="210" class="note" text-anchor="end">RV802</text>
+  <text x="1036" y="224" class="note" text-anchor="end">side</text>
+  <text x="1096" y="210" class="note">jack</text>
+  <text x="1096" y="224" class="note">side</text>
+
+  <!-- the 2-wire lead out of the case, to J2 -->
+  <path class="lead" d="M1040 160 V530 H840"/>
+  <path class="lead" d="M1090 160 V590 H840"/>
+  <text x="950" y="522" class="note" text-anchor="middle">2-wire lead out of the case</text>
+
+  <!-- the only RJ11 -->
+  <rect class="box" x="1120" y="95" width="90" height="85" rx="6"/>
+  <text x="1165" y="88" class="ref" text-anchor="middle">RJ11</text>
+  <text x="1128" y="124" class="pin">pin 4</text>
+  <text x="1128" y="164" class="pin">pin 3</text>
+  <text x="1165" y="198" class="note" text-anchor="middle">phone cord</text>
+  <text x="1165" y="214" class="note" text-anchor="middle">to Saturn</text>
+
+  <text x="20" y="676" class="note">The 9V source sits in series with line A, across the cut trace. R1 sets the line current and C2 carries the audio around the source.</text>
+  <text x="20" y="692" class="note">The lead can go either way round. Never connect the modem's RJ11 to a real phone line.</text>
+</svg>
