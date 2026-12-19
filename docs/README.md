@@ -16,18 +16,21 @@ into it with a phone cord.
 
 A suggested placement on an 88 × 48 mm perfboard, seen from the top, with wires coloured by net. All wiring runs on
 the underside, including under the socketed DevKit. The DevKit's USB ports sit over the left edge, J1 over the
-bottom edge, and J2 near the right edge.
+bottom edge with J3 to its right, and J2 near the right edge.
 
 Bridge board connections (wire from this list; the diagrams illustrate it):
 
 | Net | Connects |
 |-----|----------|
-| +5V | U1 5V, J1 pin 1 (VBUS), C1 +, U3 IN+ |
-| GND | U1 GND, J1 pin 4, C1 −, U3 IN-, U3 OUT-, R1 end 1 |
+| +5V | J3 pin 1 (VBUS), D1 anode, J1 pin 1 (VBUS), C1 +, U3 IN+ |
+| U1 5V | D1 cathode (the end with the band), U1 5V |
+| GND | J3 pin 4, U1 GND, J1 pin 4, C1 −, U3 IN-, U3 OUT-, R1 end 1 |
 | D- | U1 GPIO19, J1 pin 2 |
 | D+ | U1 GPIO20, J1 pin 3 |
 | +9V | U3 OUT+, C2 +, J2 pin 2 |
 | INJ | R1 end 2, C2 −, J2 pin 1 |
+
+J3 pins 2 and 3 stay unconnected.
 
 These boost modules connect OUT- to IN- internally, so R1 goes to OUT- and needs no separate ground wire.
 
@@ -49,6 +52,9 @@ From the article's photos ("Trace to Cut" and "Power Line Injector Entry Points"
    plug for J2.
 
 How it works:
+- **Power:** the charger on J3 powers everything: the modem and U3 directly, and the DevKit through D1. The DevKit's COM
+  port is only for upload and console. With a PC on COM, D1 keeps the PC's 5V off the +5V rail, so the PC never powers
+  the modem.
 - **USB:** J1 puts the modem on the ESP32-S3's native USB pins (GPIO19 = D-, GPIO20 = D+). The firmware runs
   that port as a USB host. VBUS comes straight from the 5V rail, so no OTG pad or adapter is needed.
 - **Line voltage:** U3 raises 5V to 9V. Through J2 and the lead, that voltage sits in series with line pin 3,
@@ -60,19 +66,34 @@ Pin notes:
 - On an ESP32-S3-DevKitC-1 layout, GPIO19 and GPIO20 are at the USB end of one header, and 5V and GND are at the
   same end of the other header. Clones vary, so go by the silkscreen.
 - Leave the DevKit's own native USB-C port empty. It shares GPIO19/20 with J1.
+- Some clones have an `IN-OUT` solder pad next to the 5V pin. Leave it open: here the 5V pin is an input, and bridging
+  the pad can bypass the board's own protection between that pin and the PC.
+
+## Upload and console
+
+Keep the charger on J3 and the modem in J1, and plug a PC into the DevKit's **COM** port. `pio run -t upload` and
+`pio device monitor` both work there, and the modem never has to be unplugged. The native USB port can't do this job:
+the modem uses its pins.
+
+- Espressif lists the 5V pin and the USB ports as alternative supplies, not to be used together. D1 stops the PC from
+  feeding the rail, but only a diode on the DevKit itself fully stops J3 from feeding a PC whose USB port is off or low.
+  **Check your board once:** with the charger on J3 and no PC on COM, put a 1 kΩ resistor between VBUS and GND of the COM
+  port (a USB-C breakout helps) and measure across it. Below 0.5V is fine. Without the resistor, harmless diode leakage
+  can read as a few volts. If it reads more, unplug J3 whenever a PC is on COM.
+- With only COM plugged in, the DevKit runs but the modem has no power, and the log stays at `Waiting for USB modem`.
 
 ## Alternative: bare modem PCB on the perfboard
 
 ![Alternative layout with the bare modem PCB](layout-bare.svg)
 
-Same circuit as the schematic, without the modem case, J1 or J2. It makes one board on about 90 × 72 mm, with the
-modem's RJ11 jack over the right edge.
+Same circuit as the schematic, J3 and D1 included, without the modem case, J1 or J2. It makes one board on about
+90 × 72 mm, with the modem's RJ11 jack over the right edge.
 
 - **Mounting:** the modem PCB has parts on both sides and no mounting holes. Fix it on insulating double-sided foam
   tape (2–3 mm) or nylon standoffs glued to the board, with the jack overhanging the edge so the phone cord fits.
-- **USB:** desolder the modem's USB cable and run four short wires from its pads to the DevKit: red to 5V,
-  white to GPIO19 (D-), green to GPIO20 (D+), black to GND. Note which pad each colour sat on before you
-  desolder, and check with a multimeter. The pad order in the drawing is a placeholder. Twist D+ and D- and keep
+- **USB:** desolder the modem's USB cable and run four short wires from its pads: red to the +5V rail (not the
+  DevKit's 5V pin), white to GPIO19 (D-), green to GPIO20 (D+), black to GND. Note which pad each colour sat on before
+  you desolder, and check with a multimeter. The pad order in the drawing is a placeholder. Twist D+ and D- and keep
   them under 10 cm.
 - **Line:** make the same cut as in [Modem change](#modem-change). Wire the RV802 side to U3 OUT+ and the pin 3 side to the
   R1 / C2 − joint, or the other way round.
@@ -91,26 +112,37 @@ modem's RJ11 jack over the right edge.
 | U2 | 1 | Dell/Lenovo RD02-D400 USB modem | Conexant CX93010, enumerates as USB CDC-ACM |
 | U3 | 1 | DC-DC step-up module, 6 W, 2.5–5V in, adjustable out | Set to 9V |
 | J1 | 1 | USB-A female socket, through-hole (or a USB-A breakout board) | The modem plugs straight in |
+| J3 | 1 | USB-A connector for the 5V input | See [Power input](#power-input) |
 | J2 | 1 | 2-pin JST connector pair (board header and cable plug) | For the lead from the modem |
 | R1 | 1 | 330–380 Ω resistor, 1% | Line current limit |
+| D1 | 1 | 1N5817 Schottky diode (1N5819 also works) | Band toward U1's 5V pin. A plain 1N4007 drops too much voltage |
 | C1 | 1 | 1000 µF 10V (or higher) electrolytic | 5V bulk capacitor, mounted near J1 |
 | C2 | 1 | 0.47 µF 50V electrolytic | Mind its polarity |
 | — | 2 | 1×22 female pin header | Socket for U1, so the DevKit stays removable |
 | — | 1 | Perfboard, about 9×5 cm | |
 | — | 1 | RJ11–RJ11 phone cord | Modem to Saturn |
-| — | 1 | 5V 2A USB-C charger | Feeds the DevKit's COM port. Total draw is about 650 mA peak |
+| — | 1 | 5V 2A charger with a USB-A output | Feeds J3. Total draw is about 650 mA peak |
 | — | — | Hookup wire, thin 2-wire lead, solder, acrylic or silicone coating | Twist the D+/D- wires together and keep them under 10 cm |
+
+### Power input
+
+J3 only uses VBUS (pin 1) and GND (pin 4). Either kind of USB-A connector works:
+- **Plug on a short lead (better):** it goes straight into the charger.
+- **Socket:** it needs a USB-A to USB-A cable. Label it `5V IN`, since it looks just like J1. A USB-C charger with a
+  C-to-A cable won't power it. Never use that cable between J1 and anything, or between J3 and a PC.
+
+Check the polarity with a multimeter before you connect the rest of the board. There is no reverse protection.
 
 ## Bring-up
 
 Do each step before the next.
 
-1. **Before you plug anything into J2 or J1:** power the board with the charger on COM. Measure U3's OUT+ to OUT- and
+1. **Before you plug anything into J2 or J1:** power the board with the charger on J3. Measure U3's OUT+ to OUT- and
    turn the trimmer until it reads 9V. These modules ship set to anything. Then check that J1's VBUS to GND reads
-   4.5–5V.
+   4.75–5.25V, U1's 5V pin 4.3V or more, and U1's 3V3 pin about 3.3V.
 2. **Modem:** plug the modem into J1 and its lead into J2.
-3. **Flash and run:** flash with `pio run -t upload`, set up Wi-Fi (see below), then watch `pio device monitor`. The
-   log should show the modem connecting. Then plug the Saturn into the modem's RJ11 jack.
+3. **Flash and run:** plug a PC into COM as well (see [Upload and console](#upload-and-console)), flash with
+   `pio run -t upload`, set up Wi-Fi (see below), then watch `pio device monitor`. The log should show the modem connecting. Then plug the Saturn into the modem's RJ11 jack.
 4. **Line voltage:** when the log says `Dial tone on`, the Saturn's line pins should read 3–9V.
 5. If the log shows `Brownout detector was triggered`, use a stronger charger or a larger C1.
 

@@ -18,7 +18,7 @@
   <text x="20" y="54" class="note">Dots are connections. Left: the bridge board, inducer included. Right: the modem, with one cut trace (see willll.github.io/ssmodem_part1).</text>
 
   <!-- ================= Bridge board ================= -->
-  <path class="w" d="M260 100 H560"/>
+  <path class="w" d="M260 100 H720"/>
   <text x="270" y="92" class="net">+5V</text>
   <path class="w" d="M260 450 H360"/>
   <text x="270" y="470" class="net">GND</text>
@@ -34,10 +34,14 @@
   <text x="222" y="375" class="pin" text-anchor="end">GND</text>
   <text x="72" y="395" class="pin">COM USB-C</text>
   <path class="w" d="M60 390 H30"/>
-  <text x="26" y="430" class="note">5V 2A charger</text>
-  <text x="26" y="446" class="note">into COM port</text>
-  <path class="w" d="M230 180 H260 V100"/>
-  <circle class="dot" cx="260" cy="100" r="4"/>
+  <text x="26" y="430" class="note">to a PC, only for</text>
+  <text x="26" y="446" class="note">upload and console</text>
+  <!-- D1: +5V feeds U1, but COM power can't reach the +5V rail -->
+  <path class="w" d="M260 100 V125 M260 147 V180 H230"/>
+  <path d="M248 125 H272 L260 147 Z" fill="#222"/>
+  <path class="w" d="M247 148 H273"/>
+  <text x="280" y="134" class="ref">D1</text>
+  <text x="280" y="150" class="pin">1N5817</text>
   <path class="w" d="M230 370 H260 V450"/>
   <path class="w" d="M230 250 H400"/>
   <path class="w" d="M230 290 H400"/>
@@ -54,7 +58,17 @@
   <circle class="dot" cx="360" cy="100" r="4"/>
   <path class="w" d="M400 370 H360 V450"/>
 
+  <!-- J3 USB-A power input -->
+  <rect class="box" x="720" y="80" width="120" height="100" rx="6"/>
+  <text x="728" y="105" class="pin">1 VBUS</text>
+  <text x="728" y="135" class="pin">2, 3 not connected</text>
+  <text x="728" y="165" class="pin">4 GND</text>
+  <path class="w" d="M720 160 H700 V185 M686 185 H714 M691 191 H709 M696 197 H704"/>
+  <text x="780" y="200" class="ref" text-anchor="middle">J3 USB-A</text>
+  <text x="780" y="216" class="note" text-anchor="middle">power in: 5V 2A charger</text>
+
   <!-- C1 1000uF, +5V to ground -->
+  <circle class="dot" cx="560" cy="100" r="4"/>
   <path class="w" d="M560 100 V140"/>
   <path class="w" d="M540 140 H580"/>
   <path class="w" d="M540 158 Q560 146 580 158"/>

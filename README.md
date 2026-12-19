@@ -19,7 +19,7 @@ either:
 - ESP32-S3 board with native USB on GPIO19/20 and 16 MB of flash, such as the DevKitC-1 N16R8
 - Dell/Lenovo RD02-D400 USB modem (Conexant CX93010), with one cut trace
 - A small 9V line voltage circuit on the same perfboard
-- One 5V 2A USB charger
+- One 5V 2A USB charger, on its own USB-A power input
 
 The [build guide](docs/README.md) has the schematic, perfboard layout, modem change, BOM and bring-up steps.
 
@@ -30,7 +30,7 @@ The [build guide](docs/README.md) has the schematic, perfboard layout, modem cha
 
 1. Build the hardware and set the boost module to 9V **before** you connect the modem:
    see [Bring-up](docs/README.md#bring-up).
-2. Flash with [PlatformIO](https://platformio.org/), through the DevKit's COM port:
+2. Flash with [PlatformIO](https://platformio.org/), through the DevKit's COM port. The modem can stay plugged in:
 
    ```sh
    pio run -t upload
