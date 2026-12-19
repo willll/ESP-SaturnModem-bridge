@@ -500,8 +500,11 @@ static esp_err_t page_get(httpd_req_t *req)
         "<meta name=viewport content='width=device-width,initial-scale=1'><title>Saturn bridge Wi-Fi</title></head>"
         "<body style='font-family:sans-serif;max-width:24em;margin:2em auto;padding:0 1em'>"
         "<h1>Saturn bridge Wi-Fi</h1><p>2.4 GHz networks only.</p><form method=post action=/save>"
-        "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off></p>"
-        "<p><label for=p>Password</label><br><input id=p name=password type=password maxlength=64></p>"
+        "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off "
+        "autocapitalize=none autocorrect=off spellcheck=false></p>"
+        "<p><label for=p>Password (leave blank if the network has none)</label><br>"
+        "<input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>"
+        "<br><label><input type=checkbox onchange=\"p.type=checked?'text':'password'\"> Show password</label></p>"
         "<p><button>Save and restart</button></p></form></body></html>");
 }
 
@@ -532,7 +535,10 @@ static esp_err_t page_save(httpd_req_t *req)
     if (!ok) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "Setup page saved Wi-Fi network %s, restarting", ssid);
     httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
-                            "<p>Saved. The bridge restarts and joins your network.</p></html>");
+                            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+                            "<p>Saved. The bridge restarts and joins your network.</p><p>If the SaturnBridge-Setup network "
+                            "comes back after about a minute, the name or password was wrong, or the network is out of "
+                            "reach. Join it and try again.</p></html>");
     vTaskDelay(pdMS_TO_TICKS(1000));  // let the response reach the browser
     esp_restart();
     return ESP_OK;
@@ -545,7 +551,7 @@ static esp_err_t page_redirect(httpd_req_t *req, httpd_err_code_t err)
 {
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", PORTAL_URL);
-    return httpd_resp_send(req, NULL, 0);
+    return httpd_resp_sendstr(req, "Wi-Fi setup");  // iOS ignores a redirect with an empty body
 }
 
 // Answers every DNS lookup with 192.168.4.1 while the setup page is up.
