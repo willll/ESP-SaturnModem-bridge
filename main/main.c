@@ -9,10 +9,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
+#include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "esp_http_server.h"
 #include "esp_spiffs.h"
 #include "esp_wifi.h"
@@ -39,6 +42,9 @@ static struct netif ppp_netif;
 static volatile bool in_ppp, ppp_up;
 static bool configured;
 static httpd_handle_t portal;
+static esp_timer_handle_t retry_timer;
+#define SETUP_MAGIC 0x53455455
+static RTC_NOINIT_ATTR uint32_t setup_flag;  // survives esp_restart(): SETUP_MAGIC = open the setup page
 
 static void tx(const void *data, size_t len)
 {
@@ -420,18 +426,37 @@ static void ppp_status_cb(ppp_pcb *pcb, int err, void *ctx)
     }
 }
 
+static void wifi_retry(void *arg)
+{
+    esp_wifi_connect();
+}
+
 static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT) {
         ESP_LOGI(TAG, "Wi-Fi connected");
-        if (portal) {  // the router came back: close the open setup network
-            httpd_stop(portal);
-            portal = NULL;
-            esp_wifi_set_mode(WIFI_MODE_STA);
-        }
         xSemaphoreGive(wifi_up);
     } else if (configured && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
-        esp_wifi_connect();
+        if (portal) esp_timer_start_once(retry_timer, 30 * 1000000);  // each try scans, which can drop the phone
+        else esp_wifi_connect();
+    }
+}
+
+// Hold BOOT for 3 s, then let go: restarts into the setup page. Waits for the release because BOOT held
+// during a reset can select download mode.
+static void button_task(void *arg)
+{
+    const gpio_config_t boot = {.pin_bit_mask = 1ULL << GPIO_NUM_0, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&boot));
+    for (int held = 0;; vTaskDelay(pdMS_TO_TICKS(100))) {
+        if (!gpio_get_level(GPIO_NUM_0)) {
+            if (++held == 30) ESP_LOGW(TAG, "Release BOOT to open the Wi-Fi setup page");
+        } else if (held >= 30) {
+            setup_flag = SETUP_MAGIC;
+            esp_restart();
+        } else {
+            held = 0;
+        }
     }
 }
 
@@ -487,6 +512,7 @@ static esp_err_t page_save(httpd_req_t *req)
     int n = 0, r;
     if (req->content_len >= sizeof(body)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Form too large");
     while (n < req->content_len && (r = httpd_req_recv(req, body + n, req->content_len - n)) > 0) n += r;
+    if (n < req->content_len) return httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "Form incomplete, nothing saved. Try again.");
     body[n] = 0;
     esp_err_t pass_err = httpd_query_key_value(body, "password", pass, sizeof(pass));  // truncated = too long
     if (pass_err == ESP_ERR_NOT_FOUND) pass[0] = 0;
@@ -547,7 +573,7 @@ static void start_setup_portal(void)
 {
     wifi_config_t ap = {.ap = {.ssid = "SaturnBridge-Setup", .ssid_len = strlen("SaturnBridge-Setup"), .channel = 1,
                                .max_connection = 2, .authmode = WIFI_AUTH_OPEN}};
-    // shortcut: AP+STA keeps retrying your router; its scans can briefly drop the setup page, retry if so.
+    // shortcut: AP+STA retries your router every 30 s; a scan can briefly drop the setup page, retry if so.
     ESP_ERROR_CHECK(esp_wifi_set_mode(configured ? WIFI_MODE_APSTA : WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
     // DHCP option 114 (RFC 8910): newer phones open the portal URL straight away. ESP-IDF keeps the pointer.
@@ -556,6 +582,8 @@ static void start_setup_portal(void)
     esp_netif_dhcps_option(ap_netif, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, portal_url, strlen(portal_url));
     esp_netif_dhcps_start(ap_netif);
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 4;  // the server itself uses 3, dns_task 1
+    cfg.lru_purge_enable = true;  // phones leave idle connections open
     ESP_ERROR_CHECK(httpd_start(&portal, &cfg));
     httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = page_get});
     httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = page_save});
@@ -567,7 +595,12 @@ static void start_setup_portal(void)
 void app_main(void)
 {
     wifi_config_t wifi_cfg = {0};
-    configured = load_config(&wifi_cfg);
+    bool setup_requested = setup_flag == SETUP_MAGIC;
+    setup_flag = 0;
+    // On request, stay off the saved network, or connecting to it would close the setup page.
+    configured = load_config(&wifi_cfg) && !setup_requested;
+    xTaskCreate(button_task, "button", 3072, NULL, 1, NULL);
+    ESP_ERROR_CHECK(esp_timer_create(&(esp_timer_create_args_t){.callback = wifi_retry, .name = "wifi_retry"}, &retry_timer));
 
     rx_buf = xStreamBufferCreate(4096, 1);
     wifi_up = xSemaphoreCreateBinary();
@@ -587,7 +620,11 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_start());
     if (!configured || !xSemaphoreTake(wifi_up, pdMS_TO_TICKS(60000))) {
         start_setup_portal();
-        xSemaphoreTake(wifi_up, portMAX_DELAY);  // the setup page restarts the board once saved
+        // The setup page restarts the board once saved. Opened by the button, it gives up after 10 minutes.
+        if (!xSemaphoreTake(wifi_up, setup_requested ? pdMS_TO_TICKS(600000) : portMAX_DELAY)) esp_restart();
+        httpd_stop(portal);  // the router came back: close the open setup network
+        portal = NULL;
+        esp_wifi_set_mode(WIFI_MODE_STA);
     }
 
     // PPP server: ESP is 192.168.167.1, Saturn gets 192.168.167.2. No PAP/CHAP required.

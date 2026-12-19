@@ -157,7 +157,11 @@ carries 48V plus a 90V ring signal.
   password, and press **Save and restart**.
   - Only 2.4 GHz networks work.
   - Phones may warn that the setup network has no internet; stay connected anyway, or the phone may switch away.
-  - The setup network closes as soon as the bridge connects to your Wi-Fi.
+  - The setup network closes as soon as the bridge connects to your Wi-Fi. It retries the saved network every 30 s,
+    which can briefly drop your phone.
+- **Changing networks later:** while the bridge is running, hold the DevKit's **BOOT** button for 3 seconds, then let
+  go. It restarts with the setup page open. Any call in progress is cut. If nothing is saved within 10 minutes, it
+  restarts with the old settings.
 - **From a PC instead:** fill in `data/config.json` and run `pio run -t uploadfs`. This overwrites whatever the
   setup page saved.
 
