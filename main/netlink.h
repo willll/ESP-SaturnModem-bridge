@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 enum dial_mode { DIAL_PPP, DIAL_IGNORE, DIAL_WAIT, DIAL_CALL, DIAL_MATCH, DIAL_UNSUPPORTED };
 struct dial {
@@ -21,11 +22,18 @@ bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4
 bool match_parse(const char *json, uint8_t ip[4], uint16_t *port);
 // String (or number) value of a top-level key of a flat JSON object; false if missing or longer than size - 1.
 bool json_get(const char *json, const char *key, char *out, size_t size);
+// Writes one `"key": "value"` line that json_get reads back; end is "," or "" for the last one.
+void json_put(FILE *f, const char *key, const char *value, const char *end);
 // Decodes an HTML form value in place ("+" and %XX); false on a malformed escape.
 bool url_decode(char *s);
 // Captive portal DNS: reply to query q that sends every A lookup to ip (other types get no answer).
 // Returns the reply length in out, 0 if q is not a single-question query.
 size_t dns_answer(const uint8_t *q, size_t n, const uint8_t ip[4], uint8_t *out, size_t cap);
+
+#define NO_CARRIER "NO CARRIER"
+// Finds the modem's hang-up message in a byte stream: returns how many of its characters match so far, to pass in
+// with the next bytes. Stays at strlen(NO_CARRIER) once found.
+size_t no_carrier(size_t matched, const uint8_t *data, size_t n);
 
 #define NL_PAYLOAD 128  // keeps a 5-chunk packet under netlink.py's 1024-byte recvfrom
 struct nl_tx {

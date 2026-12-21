@@ -19,6 +19,7 @@
 #include "esp_http_server.h"
 #include "esp_spiffs.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "usb/cdc_acm_host.h"
 #include "usb/usb_host.h"
@@ -40,6 +41,7 @@ static esp_netif_t *sta, *ap_netif;
 static ppp_pcb *ppp;
 static struct netif ppp_netif;
 static volatile bool in_ppp, ppp_up;
+static volatile size_t carrier_lost;  // no_carrier() progress since the last AT command
 static bool configured;
 static httpd_handle_t portal;
 static esp_timer_handle_t retry_timer;
@@ -59,8 +61,17 @@ static void tx(const void *data, size_t len)
 static bool rx_cb(const uint8_t *data, size_t len, void *arg)
 {
     if (in_ppp) pppos_input_tcpip(ppp, (u8_t *)data, len);
-    else xStreamBufferSend(rx_buf, data, len, 0);
+    else {
+        xStreamBufferSend(rx_buf, data, len, 0);
+        carrier_lost = no_carrier(carrier_lost, data, len);
+    }
     return true;
+}
+
+// The modem reported the end of the call that the last ATA answered.
+static bool hung_up(void)
+{
+    return carrier_lost == strlen(NO_CARRIER);
 }
 
 static void dev_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
@@ -96,6 +107,7 @@ static void send_cmd(const char *cmd)
 {
     ESP_LOGI(TAG, "> %s", cmd);
     xStreamBufferReset(rx_buf);
+    carrier_lost = 0;
     tx(cmd, strlen(cmd));
     tx("\r", 1);
 }
@@ -271,7 +283,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
         uint8_t ip[4] = {0}, new_ip[4];
         uint16_t ext = 0, new_ext;
         TickType_t start = xTaskGetTickCount(), last_stun = start - pdMS_TO_TICKS(5000);
-        while (!ok && xTaskGetTickCount() - start < pdMS_TO_TICKS(120000)) {
+        while (!ok && !hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(120000)) {
             socklen_t len = sizeof(*peer);
             int c = accept(s, (struct sockaddr *)peer, &len);
             if (c >= 0) {  // direct call
@@ -302,14 +314,14 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
         uint8_t ip[4];
         uint16_t ext;
         ESP_LOGI(TAG, "Asking the match server for a game %s opponent", d->game);
-        for (int tries = 0; !ok && tries < 5; tries++) {  // netlink.py retries for 10 s
+        for (int tries = 0; !ok && !hung_up() && tries < 5; tries++) {  // netlink.py retries for 10 s
             if (tries) vTaskDelay(pdMS_TO_TICKS(1000));
             ok = stun(20002, ip, &ext) && match_service("match", d->game, ip, ext, peer) == 1;
         }
     } else {
         memcpy(&a.sin_addr.s_addr, d->ip, 4);
         ESP_LOGI(TAG, "Calling %s", inet_ntoa(a.sin_addr));
-        for (int tries = 0; !ok && tries < 5; tries++) {  // netlink.py retries for 10 s
+        for (int tries = 0; !ok && !hung_up() && tries < 5; tries++) {  // netlink.py retries for 10 s
             if (tries) {
                 close(s);
                 s = socket(AF_INET, SOCK_STREAM, 0);
@@ -333,7 +345,6 @@ static void nl_exchange(const struct dial *d, const struct sockaddr_in *peer)
 {
     static struct nl_tx t;
     static uint8_t in[NL_PAYLOAD], pkt[1500], out[1500];
-    static const char no_carrier[] = "NO CARRIER";
     const struct sockaddr *to = (const struct sockaddr *)peer;
     struct sockaddr_in me = {.sin_family = AF_INET, .sin_port = htons(d->mode == DIAL_WAIT ? 20001 : 20002)};
     int s = socket(AF_INET, SOCK_DGRAM, 0), tos = 184;  // DSCP EF, like netlink.py
@@ -343,20 +354,19 @@ static void nl_exchange(const struct dial *d, const struct sockaddr_in *peer)
 
     memset(&t, 0, sizeof(t));
     long next_seq = 0;
-    size_t matched = 0;
     TickType_t last_ping = 0, last_heard = xTaskGetTickCount();
-    for (;;) {
-        size_t n = xStreamBufferReceive(rx_buf, in, sizeof(in), pdMS_TO_TICKS(5));
-        for (size_t i = 0; i < n && matched < strlen(no_carrier); i++)  // the local Saturn hung up
-            matched = in[i] == no_carrier[matched] ? matched + 1 : in[i] == 'N';
-        if (matched == strlen(no_carrier)) break;
+    while (!hung_up()) {
+        size_t n = xStreamBufferReceive(rx_buf, in, sizeof(in), pdMS_TO_TICKS(10));  // one tick; less rounds to 0
         if (n) {
             size_t len = nl_pack(&t, in, n, pkt);
             sendto(s, pkt, len, 0, to, sizeof(*peer));
             sendto(s, pkt, len, 0, to, sizeof(*peer));  // sent twice, like netlink.py
         }
         int len;
-        while ((len = recv(s, pkt, sizeof(pkt), MSG_DONTWAIT)) > 0) {
+        struct sockaddr_in from;
+        socklen_t from_len = sizeof(from);
+        while ((len = recvfrom(s, pkt, sizeof(pkt), MSG_DONTWAIT, (struct sockaddr *)&from, &from_len)) > 0) {
+            if (from.sin_addr.s_addr != peer->sin_addr.s_addr) continue;  // not the port: a NAT may change it
             last_heard = xTaskGetTickCount();
             if (len == 10 && !memcmp(pkt, "PING_SHIRO", 10)) sendto(s, "PONG_SHIRO", 10, 0, to, sizeof(*peer));
             else if (len == 10 && (!memcmp(pkt, "PONG_SHIRO", 10) || !memcmp(pkt, "OPEN_SHIRO", 10))) continue;
@@ -483,16 +493,6 @@ static bool load_config(wifi_config_t *w)
     return true;
 }
 
-static void json_put(FILE *f, const char *key, const char *value, const char *end)
-{
-    fprintf(f, "  \"%s\": \"", key);
-    for (; *value; value++) {
-        if (*value == '"' || *value == '\\') fputc('\\', f);
-        fputc(*value, f);
-    }
-    fprintf(f, "\"%s\n", end);
-}
-
 static esp_err_t page_get(httpd_req_t *req)
 {
     return httpd_resp_sendstr(req,
@@ -574,11 +574,31 @@ static void dns_task(void *arg)
     vTaskDelete(NULL);
 }
 
-// Open "SaturnBridge-Setup" network with the Wi-Fi form at http://192.168.4.1, as a captive portal.
+// Random per-board password of the setup network, created on first use. Call with Wi-Fi started: the random
+// generator needs the radio.
+static void setup_password(char pass[11])
+{
+    static const char chars[] = "abcdefghjkmnpqrstuvwxyz23456789";  // no i, l, o, 0, 1
+    nvs_handle_t nvs;
+    size_t size = 11;
+    ESP_ERROR_CHECK(nvs_open("bridge", NVS_READWRITE, &nvs));
+    if (nvs_get_str(nvs, "setup_pass", pass, &size) != ESP_OK) {
+        for (int i = 0; i < 10; i++) pass[i] = chars[esp_random() % strlen(chars)];
+        pass[10] = 0;
+        ESP_ERROR_CHECK(nvs_set_str(nvs, "setup_pass", pass));
+        ESP_ERROR_CHECK(nvs_commit(nvs));
+    }
+    nvs_close(nvs);
+}
+
+// "SaturnBridge-Setup" network with the Wi-Fi form at http://192.168.4.1, as a captive portal.
 static void start_setup_portal(void)
 {
+    char pass[11];
+    setup_password(pass);
     wifi_config_t ap = {.ap = {.ssid = "SaturnBridge-Setup", .ssid_len = strlen("SaturnBridge-Setup"), .channel = 1,
-                               .max_connection = 2, .authmode = WIFI_AUTH_OPEN}};
+                               .max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};
+    strcpy((char *)ap.ap.password, pass);
     // shortcut: AP+STA retries your router every 30 s; a scan can briefly drop the setup page, retry if so.
     ESP_ERROR_CHECK(esp_wifi_set_mode(configured ? WIFI_MODE_APSTA : WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
@@ -595,7 +615,7 @@ static void start_setup_portal(void)
     httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = page_save});
     httpd_register_err_handler(portal, HTTPD_404_NOT_FOUND, page_redirect);
     xTaskCreate(dns_task, "dns", 4096, NULL, 5, NULL);
-    ESP_LOGW(TAG, "Wi-Fi setup: join the 'SaturnBridge-Setup' network and open http://192.168.4.1");
+    ESP_LOGW(TAG, "Wi-Fi setup: join the 'SaturnBridge-Setup' network, password %s, and open http://192.168.4.1", pass);
 }
 
 void app_main(void)
@@ -624,11 +644,12 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));  // power save can hold back game packets for 100 ms or more
     if (!configured || !xSemaphoreTake(wifi_up, pdMS_TO_TICKS(60000))) {
         start_setup_portal();
         // The setup page restarts the board once saved. Opened by the button, it gives up after 10 minutes.
         if (!xSemaphoreTake(wifi_up, setup_requested ? pdMS_TO_TICKS(600000) : portMAX_DELAY)) esp_restart();
-        httpd_stop(portal);  // the router came back: close the open setup network
+        httpd_stop(portal);  // the router came back: close the setup network
         portal = NULL;
         esp_wifi_set_mode(WIFI_MODE_STA);
     }

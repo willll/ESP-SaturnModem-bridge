@@ -142,7 +142,9 @@ Do each step before the next.
    4.75–5.25V, U1's 5V pin 4.3V or more, and U1's 3V3 pin about 3.3V.
 2. **Modem:** plug the modem into J1 and its lead into J2.
 3. **Flash and run:** plug a PC into COM as well (see [Upload and console](#upload-and-console)), flash with
-   `pio run -t upload`, set up Wi-Fi (see below), then watch `pio device monitor`. The log should show the modem connecting. Then plug the Saturn into the modem's RJ11 jack.
+   `pio run -t upload`, then open `pio device monitor`. Set up Wi-Fi (see [Wi-Fi setup](#wi-fi-setup)) with the
+   setup password from the log. The log should then show the modem connecting. Plug the Saturn into the modem's RJ11
+   jack.
 4. **Line voltage:** when the log says `Dial tone on`, the Saturn's line pins should read 3–9V.
 5. If the log shows `Brownout detector was triggered`, use a stronger charger or a larger C1.
 
@@ -152,9 +154,11 @@ carries 48V plus a 90V ring signal.
 ## Wi-Fi setup
 
 - **Setup page:** with no Wi-Fi saved, or when the saved network can't be reached within 60 s of boot, the bridge
-  opens an open Wi-Fi network called **SaturnBridge-Setup**. Join it from a phone or PC and the setup page opens by
-  itself, like a hotel Wi-Fi sign-in page. If it doesn't, open **http://192.168.4.1**. Enter your network name and
-  password, and press **Save and restart**.
+  opens a Wi-Fi network called **SaturnBridge-Setup**. Join it from a phone or PC, with the password below, and the
+  setup page opens by itself, like a hotel Wi-Fi sign-in page. If it doesn't, open **http://192.168.4.1**. Enter
+  your network name and password, and press **Save and restart**.
+  - **Setup password:** each board makes its own on first use. `pio device monitor` shows it each time the setup
+    network opens. Write it on the board, so you don't need a PC next time. It only changes if you erase the flash.
   - Only 2.4 GHz networks work.
   - Phones may warn that the setup network has no internet; stay connected anyway, or the phone may switch away.
   - The setup network closes as soon as the bridge connects to your Wi-Fi. It retries the saved network every 30 s,
@@ -162,8 +166,8 @@ carries 48V plus a 90V ring signal.
 - **Changing networks later:** while the bridge is running, hold the DevKit's **BOOT** button for 3 seconds, then let
   go. It restarts with the setup page open. Any call in progress is cut. If nothing is saved within 10 minutes, it
   restarts with the old settings.
-- **From a PC instead:** fill in `data/config.json` and run `pio run -t uploadfs`. This overwrites whatever the
-  setup page saved.
+- **From a PC instead:** copy `data/config.example.json` to `data/config.json`, fill it in and run
+  `pio run -t uploadfs`. This overwrites whatever the setup page saved.
 
 ## Dialing from the Saturn
 

@@ -37,8 +37,8 @@ The [build guide](docs/README.md) has the schematic, perfboard layout, modem cha
    pio device monitor
    ```
 
-3. Join the **SaturnBridge-Setup** Wi-Fi network and enter your own network's name and password (2.4 GHz only). More in
-   [Wi-Fi setup](docs/README.md#wi-fi-setup).
+3. Join the **SaturnBridge-Setup** Wi-Fi network, with the password shown in the monitor, and enter your own network's
+   name and password (2.4 GHz only). More in [Wi-Fi setup](docs/README.md#wi-fi-setup).
 4. Plug the Saturn into the modem's RJ11 jack and dial:
 
 | Dial | What happens |
@@ -59,7 +59,7 @@ see [Dialing from the Saturn](docs/README.md#dialing-from-the-saturn).
 | `main/main.c` | Modem, Wi-Fi, setup page, PPP and game tunnel |
 | `main/netlink.c` | Parsing and packet format, with no ESP-IDF dependency |
 | `test/test_netlink.c` | Test for `netlink.c`, runs on a PC |
-| `data/config.json` | Optional Wi-Fi settings for `pio run -t uploadfs`. Don't commit your password |
+| `data/config.example.json` | Copy to `data/config.json` (ignored by git) for optional Wi-Fi settings, then `pio run -t uploadfs` |
 
 Run the test:
 

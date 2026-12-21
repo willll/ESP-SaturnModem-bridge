@@ -80,6 +80,30 @@ int main(void)
     assert(!json_get("{}", "wifi_ssid", v, sizeof(v)));
     assert(!json_get("", "wifi_ssid", v, sizeof(v)));
 
+    // Saved settings read back unchanged
+    const char *saved[][2] = {{"My \"Net\"", "a\"b\\"}, {"caf\xc3\xa9", ""}, {"wifi_password", "\",\"x\":\"12"}};
+    for (int i = 0; i < 3; i++) {
+        char json[512] = "";
+        FILE *f = tmpfile();
+        assert(f);
+        fputs("{\n", f);
+        json_put(f, "wifi_ssid", saved[i][0], ",");
+        json_put(f, "wifi_password", saved[i][1], "");
+        fputs("}\n", f);
+        rewind(f);
+        json[fread(json, 1, sizeof(json) - 1, f)] = 0;
+        fclose(f);
+        assert(json_get(json, "wifi_ssid", v, sizeof(v)) && !strcmp(v, saved[i][0]));
+        assert(json_get(json, "wifi_password", v, sizeof(v)) && !strcmp(v, saved[i][1]));
+    }
+
+    // Hang-up message, also when split over two reads
+    size_t nc = no_carrier(0, (const uint8_t *)"data\r\nNNO CAR", 13);
+    assert(nc == 6);
+    nc = no_carrier(nc, (const uint8_t *)"RIER\r\n", 6);
+    assert(nc == strlen(NO_CARRIER) && no_carrier(nc, (const uint8_t *)"x", 1) == nc);
+    assert(no_carrier(0, (const uint8_t *)"NO CARGO", 8) < strlen(NO_CARRIER));
+
     // Setup page form values
     char f1[] = "My+Net%21%22%5c", f2[] = "%zz", f3[] = "ab%4", f4[] = "%00";
     assert(url_decode(f1) && !strcmp(f1, "My Net!\"\\"));

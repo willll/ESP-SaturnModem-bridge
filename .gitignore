@@ -5,3 +5,4 @@
 .vscode/ipch
 managed_components/
 sdkconfig.esp32s3
+data/config.json

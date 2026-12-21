@@ -104,6 +104,13 @@ size_t nl_unpack(const uint8_t *pkt, size_t len, long *next_seq, uint8_t *out)
     return o;
 }
 
+size_t no_carrier(size_t matched, const uint8_t *data, size_t n)
+{
+    for (size_t i = 0; i < n && matched < strlen(NO_CARRIER); i++)
+        matched = data[i] == NO_CARRIER[matched] ? matched + 1 : data[i] == 'N';
+    return matched;
+}
+
 bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4], uint16_t *port)
 {
     static const uint8_t cookie[4] = {0x21, 0x12, 0xA4, 0x42};
@@ -159,6 +166,16 @@ static const char *json_scalar(const char *j, const char *key, char *out, size_t
 bool json_get(const char *json, const char *key, char *out, size_t size)
 {
     return json_scalar(json, key, out, size) != NULL;
+}
+
+void json_put(FILE *f, const char *key, const char *value, const char *end)
+{
+    fprintf(f, "  \"%s\": \"", key);
+    for (; *value; value++) {
+        if (*value == '"' || *value == '\\') fputc('\\', f);
+        fputc(*value, f);
+    }
+    fprintf(f, "\"%s\n", end);
 }
 
 bool match_parse(const char *j, uint8_t ip[4], uint16_t *port)
