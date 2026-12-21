@@ -10,7 +10,8 @@
 #define DATA_SPLIT "<dataSplit>"
 #define PACKET_SPLIT "<packetSplit>"
 
-bool ip12_parse(const char *s, uint8_t ip[4])
+// "192168001020" -> 192.168.1.20, the format the match server uses.
+static bool ip12_parse(const char *s, uint8_t ip[4])
 {
     unsigned o[4];
     if (strlen(s) != 12 || strspn(s, "0123456789") != 12 || sscanf(s, "%3u%3u%3u%3u", &o[0], &o[1], &o[2], &o[3]) != 4 ||

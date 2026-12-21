@@ -14,8 +14,6 @@ struct dial {
 };
 struct dial dial_parse(const char *number);
 
-// "192168001020" -> 192.168.1.20, the format the match server uses.
-bool ip12_parse(const char *s, uint8_t ip[4]);
 // Public address from a STUN Binding response to our request with transaction id txid.
 bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4], uint16_t *port);
 // Opponent from a match_service.php reply with status "matched" / "found opponent".
