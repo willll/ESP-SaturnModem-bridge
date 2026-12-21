@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <title>Saturn modem bridge schematic, inducer inside the modem</title>
+  <rect width="1240" height="700" fill="#fff"/>
+  <style>
+    .w { stroke: #222; stroke-width: 2; fill: none; }
+    .lead { stroke: #1565c0; stroke-width: 2.5; fill: none; }
+    .cable { stroke: #777; stroke-width: 7; fill: none; }
+    .box { stroke: #222; stroke-width: 2; fill: #f4f6fb; }
+    .mod { stroke: #555; stroke-width: 2; stroke-dasharray: 8 5; fill: #fffaf0; }
+    .pin { font-size: 12px; fill: #222; }
+    .ref { font-weight: bold; font-size: 15px; }
+    .net { font-size: 13px; fill: #b3261e; font-weight: bold; }
+    .note { font-size: 12px; fill: #555; }
+    .dot { fill: #222; }
+  </style>
+
+  <text x="20" y="32" font-size="20" font-weight="bold">Saturn modem bridge: alternative schematic, inducer inside the modem</text>
+  <text x="20" y="54" class="note">Dots are connections. Left: the bridge board. Dashed box: the modem, in its own case. Blue: the wires you add inside it (photos: willll.github.io/ssmodem_part1).</text>
+
+  <!-- ================= Bridge board ================= -->
+  <path class="w" d="M260 100 H720"/>
+  <text x="270" y="92" class="net">+5V</text>
+  <path class="w" d="M260 450 H360"/>
+  <text x="270" y="470" class="net">GND</text>
+
+  <!-- U1 ESP32-S3 DevKit -->
+  <rect class="box" x="60" y="140" width="170" height="270" rx="6"/>
+  <text x="72" y="164" class="ref">U1</text>
+  <text x="72" y="182" class="pin">ESP32-S3 DevKit</text>
+  <text x="72" y="198" class="pin">N16R8</text>
+  <text x="222" y="185" class="pin" text-anchor="end">5V</text>
+  <text x="222" y="255" class="pin" text-anchor="end">GPIO19 (D-)</text>
+  <text x="222" y="295" class="pin" text-anchor="end">GPIO20 (D+)</text>
+  <text x="222" y="375" class="pin" text-anchor="end">GND</text>
+  <text x="72" y="395" class="pin">COM USB-C</text>
+  <path class="w" d="M60 390 H30"/>
+  <text x="26" y="430" class="note">to a PC, only for</text>
+  <text x="26" y="446" class="note">upload and console</text>
+  <!-- D1: +5V feeds U1, but COM power can't reach the +5V rail -->
+  <path class="w" d="M260 100 V125 M260 147 V180 H230"/>
+  <path d="M248 125 H272 L260 147 Z" fill="#222"/>
+  <path class="w" d="M247 148 H273"/>
+  <text x="280" y="134" class="ref">D1</text>
+  <text x="280" y="150" class="pin">1N5817</text>
+  <path class="w" d="M230 370 H260 V450"/>
+  <path class="w" d="M230 250 H400"/>
+  <path class="w" d="M230 290 H400"/>
+  <text x="315" y="275" class="note" text-anchor="middle">twisted pair, &lt; 10 cm</text>
+
+  <!-- J1 USB-A -->
+  <rect class="box" x="400" y="190" width="120" height="200" rx="6"/>
+  <text x="460" y="180" class="ref" text-anchor="middle">J1 USB-A</text>
+  <text x="408" y="215" class="pin">1 VBUS</text>
+  <text x="408" y="255" class="pin">2 D-</text>
+  <text x="408" y="295" class="pin">3 D+</text>
+  <text x="408" y="375" class="pin">4 GND</text>
+  <path class="w" d="M400 210 H360 V100"/>
+  <circle class="dot" cx="360" cy="100" r="4"/>
+  <path class="w" d="M400 370 H360 V450"/>
+
+  <!-- J3 USB-A power input -->
+  <rect class="box" x="720" y="80" width="120" height="100" rx="6"/>
+  <text x="728" y="105" class="pin">1 VBUS</text>
+  <text x="728" y="135" class="pin">2, 3 not connected</text>
+  <text x="728" y="165" class="pin">4 GND</text>
+  <path class="w" d="M720 160 H700 V185 M686 185 H714 M691 191 H709 M696 197 H704"/>
+  <text x="780" y="200" class="ref" text-anchor="middle">J3 USB-A</text>
+  <text x="780" y="216" class="note" text-anchor="middle">power in: 5V 2A charger</text>
+
+  <!-- C1 1000uF, +5V to ground -->
+  <circle class="dot" cx="560" cy="100" r="4"/>
+  <path class="w" d="M560 100 V140"/>
+  <path class="w" d="M540 140 H580"/>
+  <path class="w" d="M540 158 Q560 146 580 158"/>
+  <path class="w" d="M560 152 V180 M546 180 H574 M551 186 H569 M556 192 H564"/>
+  <text x="530" y="140" font-size="14">+</text>
+  <text x="590" y="140" class="ref">C1</text>
+  <text x="590" y="156" class="pin">1000µF 10V</text>
+
+  <text x="460" y="410" class="note" text-anchor="middle">the modem's USB plug</text>
+
+  <!-- ================= U2 modem, inducer inside ================= -->
+  <path class="cable" d="M520 355 H610"/>
+  <rect class="mod" x="590" y="240" width="635" height="410" rx="10"/>
+  <path class="cable" d="M590 355 H610"/>
+  <text x="605" y="264" class="ref">U2 RD02-D400</text>
+
+  <!-- USB cable pads on the modem PCB -->
+  <rect class="box" x="610" y="300" width="80" height="130" rx="6"/>
+  <text x="650" y="292" class="note" text-anchor="middle">USB cable pads</text>
+  <text x="682" y="329" class="pin" text-anchor="end">D-</text>
+  <text x="682" y="359" class="pin" text-anchor="end">D+</text>
+  <text x="682" y="389" class="pin" text-anchor="end">5V</text>
+  <text x="682" y="419" class="pin" text-anchor="end">GND</text>
+  <path class="w" d="M690 325 H800 M690 355 H800 M690 385 H800 M690 415 H800"/>
+
+  <rect class="box" x="800" y="280" width="150" height="150" rx="6"/>
+  <text x="875" y="302" class="pin" font-weight="bold" text-anchor="middle">Modem circuit</text>
+  <text x="808" y="329" class="pin">D-</text>
+  <text x="808" y="359" class="pin">D+</text>
+  <text x="808" y="389" class="pin">5V</text>
+  <text x="808" y="419" class="pin">GND</text>
+  <text x="942" y="329" class="pin" text-anchor="end">line B</text>
+  <text x="942" y="389" class="pin" text-anchor="end">line A</text>
+
+  <!-- 5V and GND from the USB pads to U3; the 5V wire hops over GND -->
+  <path class="lead" d="M735 385 V407 A8 8 0 0 1 735 423 V525 H760"/>
+  <path class="lead" d="M715 415 V580 H760"/>
+  <circle class="dot" cx="735" cy="385" r="4"/>
+  <circle class="dot" cx="715" cy="415" r="4"/>
+
+  <!-- U3 step-up -->
+  <rect class="box" x="760" y="500" width="140" height="105" rx="6"/>
+  <text x="830" y="548" class="ref" text-anchor="middle">U3 step-up</text>
+  <text x="830" y="566" class="pin" text-anchor="middle">set to 9V</text>
+  <text x="766" y="529" class="pin">IN+</text>
+  <text x="766" y="584" class="pin">IN-</text>
+  <text x="894" y="529" class="pin" text-anchor="end">OUT+</text>
+  <text x="894" y="584" class="pin" text-anchor="end">OUT-</text>
+  <text x="830" y="622" class="note" text-anchor="middle">IN- and OUT- are common</text>
+
+  <!-- OUT+ to C2 + and the RV802 side of the cut -->
+  <path class="lead" d="M900 525 H1020 V385"/>
+  <circle class="dot" cx="985" cy="525" r="4"/>
+  <path class="w" d="M985 525 V545 M965 545 H1005 M965 563 Q985 551 1005 563 M985 557 V580"/>
+  <text x="969" y="541" font-size="14">+</text>
+  <text x="1012" y="552" class="ref">C2</text>
+  <text x="1012" y="568" class="pin">0.47µF 50V</text>
+  <!-- OUT- through R1 to C2 - and the jack side of the cut -->
+  <path class="w" d="M900 580 h5 l5 -9 l10 18 l10 -18 l10 18 l10 -18 l10 18 l5 -9 H985"/>
+  <path class="lead" d="M985 580 H1085 V385"/>
+  <circle class="dot" cx="985" cy="580" r="4"/>
+  <text x="935" y="608" class="ref" text-anchor="middle">R1</text>
+  <text x="935" y="624" class="pin" text-anchor="middle">330Ω</text>
+
+  <!-- line B straight through, line A (RJ11 pin 3) cut -->
+  <path class="w" d="M950 325 H1125"/>
+  <path class="w" d="M950 385 H1033 M1072 385 H1125"/>
+  <path d="M1045 375 L1061 395 M1045 395 L1061 375" stroke="#b3261e" stroke-width="2.5"/>
+  <text x="1053" y="369" class="net" text-anchor="middle">cut</text>
+  <circle class="dot" cx="1020" cy="385" r="4"/>
+  <circle class="dot" cx="1085" cy="385" r="4"/>
+  <text x="1014" y="440" class="note" text-anchor="end">RV802</text>
+  <text x="1014" y="454" class="note" text-anchor="end">side</text>
+  <text x="1091" y="440" class="note">jack</text>
+  <text x="1091" y="454" class="note">side</text>
+
+  <!-- the only RJ11 -->
+  <rect class="box" x="1125" y="300" width="90" height="105" rx="6"/>
+  <text x="1170" y="292" class="ref" text-anchor="middle">RJ11</text>
+  <text x="1133" y="329" class="pin">pin 4</text>
+  <text x="1133" y="389" class="pin">pin 3</text>
+  <text x="1172" y="424" class="note" text-anchor="middle">phone cord</text>
+  <text x="1172" y="440" class="note" text-anchor="middle">to Saturn</text>
+
+  <text x="20" y="676" class="note">Same circuit as schematic.svg. U3 takes its 5V from the modem's USB cable pads, so the board has no U3, R1, C2 or J2, and only the USB plug joins the two.</text>
+  <text x="20" y="692" class="note">The two wires to the cut can go either way round. Never connect the modem's RJ11 to a real phone line.</text>
+</svg>

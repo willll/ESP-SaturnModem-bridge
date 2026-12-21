@@ -82,6 +82,31 @@ the modem uses its pins.
   can read as a few volts. If it reads more, unplug J3 whenever a PC is on COM.
 - With only COM plugged in, the DevKit runs but the modem has no power, and the log stays at `Waiting for USB modem`.
 
+## Alternative: inducer inside the modem case
+
+![Alternative schematic with the inducer inside the modem](schematic-embedded.svg)
+
+Same circuit, but U3, R1 and C2 go inside the modem's case, as in
+[the article](https://willll.github.io/ssmodem_part1). The modem then connects with its USB plug only, with no lead and
+no J2, and it also works on a DreamPi.
+
+- **Set U3 to 9V first:** power its input from 5V and measure the output before you solder it to the modem.
+- **Size:** use a module as small as the article's (CKCS BS01, set with solder pads instead of a trimmer). Try the
+  closed case with U3 and C2 in place before you solder.
+- **Line:** do steps 1 to 5 of [Modem change](#modem-change), but keep the two wires inside. Solder one to U3 OUT+ and
+  C2 +, and the other to the R1 / C2 − joint, either way round. R1's other end goes to U3 OUT-.
+- **Power:** solder U3 IN+ and IN- to the 5V and GND pads of the modem's USB cable, on the underside of its PCB (the
+  article's "USB Power" photo). Find the pads with a multimeter, from the plug's pin 1 (5V) and pin 4 (GND).
+- **Insulation:** put heat shrink on the legs of R1 and C2, coat or wrap U3, and fix it to the case lid, so that it
+  can't touch the modem's PCB.
+- **Perfboard:** the main layout without U3, R1, C2 and J2, on about 70 × 48 mm:
+
+  ![Perfboard layout with the inducer inside the modem, top view](layout-embedded.svg)
+
+- **BOM:** drop J2. The other parts stay the same, and the perfboard can be about 7×5 cm.
+- **Bring-up:** before you plug the modem in, check that its plug has no short between pins 1 and 4. Then follow
+  [Bring-up](#bring-up), skipping the U3 and J2 parts.
+
 ## Alternative: bare modem PCB on the perfboard
 
 ![Alternative layout with the bare modem PCB](layout-bare.svg)
