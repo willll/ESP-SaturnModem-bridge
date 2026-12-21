@@ -33,6 +33,11 @@
   <text x="222" y="295" class="pin" text-anchor="end">GPIO20 (D+)</text>
   <text x="222" y="375" class="pin" text-anchor="end">GND</text>
   <text x="72" y="395" class="pin">COM USB-C</text>
+  <text x="222" y="325" class="pin" text-anchor="end">GPIO14</text>
+  <text x="222" y="350" class="pin" text-anchor="end">GPIO13</text>
+  <path class="w" d="M230 320 H248 M230 345 H248"/>
+  <text x="252" y="325" class="net">WIFI_LED</text>
+  <text x="252" y="350" class="net">LINE_LED</text>
   <path class="w" d="M60 390 H30"/>
   <text x="26" y="430" class="note">to a PC, only for</text>
   <text x="26" y="446" class="note">upload and console</text>
@@ -46,6 +51,38 @@
   <path class="w" d="M230 250 H400"/>
   <path class="w" d="M230 290 H400"/>
   <text x="315" y="275" class="note" text-anchor="middle">twisted pair, &lt; 10 cm</text>
+
+  <!-- Status LEDs -->
+  <text x="90" y="490" class="net" text-anchor="middle">+5V</text>
+  <path class="w" d="M90 495 V505 l9 4 l-18 8 l18 8 l-18 8 l18 8 l-9 4 V560"/>
+  <text x="106" y="522" class="ref">R2</text>
+  <text x="106" y="538" class="pin">1kΩ</text>
+  <path d="M80 560 H100 L90 576 Z" fill="#222"/>
+  <path class="w" d="M80 577 H100 M90 577 V595 M76 595 H104 M81 601 H99 M86 607 H94"/>
+  <path class="w" d="M102 566 l9 -7 m-5 0 h5 v5 M104 573 l9 -7 m-5 0 h5 v5"/>
+  <text x="74" y="572" class="ref" text-anchor="end">D2</text>
+  <text x="74" y="588" class="pin" text-anchor="end">red</text>
+  <text x="90" y="626" class="note" text-anchor="middle">power</text>
+  <text x="200" y="490" class="net" text-anchor="middle">WIFI_LED</text>
+  <path class="w" d="M200 495 V505 l9 4 l-18 8 l18 8 l-18 8 l18 8 l-9 4 V560"/>
+  <text x="216" y="522" class="ref">R3</text>
+  <text x="216" y="538" class="pin">330Ω</text>
+  <path d="M190 560 H210 L200 576 Z" fill="#222"/>
+  <path class="w" d="M190 577 H210 M200 577 V595 M186 595 H214 M191 601 H209 M196 607 H204"/>
+  <path class="w" d="M212 566 l9 -7 m-5 0 h5 v5 M214 573 l9 -7 m-5 0 h5 v5"/>
+  <text x="184" y="572" class="ref" text-anchor="end">D3</text>
+  <text x="184" y="588" class="pin" text-anchor="end">green</text>
+  <text x="200" y="626" class="note" text-anchor="middle">Wi-Fi</text>
+  <text x="310" y="490" class="net" text-anchor="middle">LINE_LED</text>
+  <path class="w" d="M310 495 V505 l9 4 l-18 8 l18 8 l-18 8 l18 8 l-9 4 V560"/>
+  <text x="326" y="522" class="ref">R4</text>
+  <text x="326" y="538" class="pin">330Ω</text>
+  <path d="M300 560 H320 L310 576 Z" fill="#222"/>
+  <path class="w" d="M300 577 H320 M310 577 V595 M296 595 H324 M301 601 H319 M306 607 H314"/>
+  <path class="w" d="M322 566 l9 -7 m-5 0 h5 v5 M324 573 l9 -7 m-5 0 h5 v5"/>
+  <text x="294" y="572" class="ref" text-anchor="end">D4</text>
+  <text x="294" y="588" class="pin" text-anchor="end">yellow</text>
+  <text x="310" y="626" class="note" text-anchor="middle">line</text>
 
   <!-- J1 USB-A -->
   <rect class="box" x="400" y="190" width="120" height="200" rx="6"/>

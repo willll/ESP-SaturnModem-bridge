@@ -22,13 +22,18 @@ Bridge board connections (wire from this list; the diagrams illustrate it):
 
 | Net | Connects |
 |-----|----------|
-| +5V | J3 pin 1 (VBUS), D1 anode, J1 pin 1 (VBUS), C1 +, U3 IN+ |
+| +5V | J3 pin 1 (VBUS), D1 anode, J1 pin 1 (VBUS), C1 +, U3 IN+, R2 end 1 |
 | U1 5V | D1 cathode (the end with the band), U1 5V |
-| GND | J3 pin 4, U1 GND, J1 pin 4, C1 −, U3 IN-, U3 OUT-, R1 end 1 |
+| GND | J3 pin 4, U1 GND, J1 pin 4, C1 −, U3 IN-, U3 OUT-, R1 end 1, D2/D3/D4 cathodes |
 | D- | U1 GPIO19, J1 pin 2 |
 | D+ | U1 GPIO20, J1 pin 3 |
 | +9V | U3 OUT+, C2 +, J2 pin 2 |
 | INJ | R1 end 2, C2 −, J2 pin 1 |
+| GPIO14 | U1 GPIO14, R3 end 1 |
+| GPIO13 | U1 GPIO13, R4 end 1 |
+| D2 anode | R2 end 2, D2 anode |
+| D3 anode | R3 end 2, D3 anode |
+| D4 anode | R4 end 2, D4 anode |
 
 J3 pins 2 and 3 stay unconnected.
 
@@ -61,10 +66,14 @@ How it works:
   between the RJ11 jack and the modem circuit. R1 limits the line current, and C2 lets the audio pass around U3.
   Line current only flows while both the Saturn and the modem are off-hook.
 - **C1** absorbs the surge when the line goes off-hook, so the ESP32 doesn't brown out.
+- **LEDs:** D2 (red) is on while the charger powers J3. D3 (green) is on while the bridge is connected to your
+  Wi-Fi, and off while the setup network is open. D4 (yellow) is on while a call is up, from the moment the modem
+  answers the Saturn until it hangs up.
 
 Pin notes:
 - On an ESP32-S3-DevKitC-1 layout, GPIO19 and GPIO20 are at the USB end of one header, and 5V and GND are at the
-  same end of the other header. Clones vary, so go by the silkscreen.
+  same end of the other header, next to GPIO14 and GPIO13. Clones vary, so go by the silkscreen.
+- **LED legs:** the long leg (anode) goes to the resistor, and the short leg on the flat side (cathode) to GND.
 - Leave the DevKit's own native USB-C port empty. It shares GPIO19/20 with J1.
 - Some clones have an `IN-OUT` solder pad next to the 5V pin. Leave it open: here the 5V pin is an input, and bridging
   the pad can bypass the board's own protection between that pin and the PC.
@@ -143,6 +152,11 @@ Same circuit as the schematic, J3 and D1 included, without the modem case, J1 or
 | D1 | 1 | 1N5817 Schottky diode (1N5819 also works) | Band toward U1's 5V pin. A plain 1N4007 drops too much voltage |
 | C1 | 1 | 1000 µF 10V (or higher) electrolytic | 5V bulk capacitor, mounted near J1 |
 | C2 | 1 | 0.47 µF 50V electrolytic | Mind its polarity |
+| D2 | 1 | 3 mm LED, red | Power |
+| D3 | 1 | 3 mm LED, green | Wi-Fi connected |
+| D4 | 1 | 3 mm LED, yellow | Call up |
+| R2 | 1 | 1 kΩ resistor | For D2, from 5V |
+| R3, R4 | 2 | 330 Ω resistor | For D3 and D4, from the 3.3V GPIOs |
 | — | 2 | 1×22 female pin header | Socket for U1, so the DevKit stays removable |
 | — | 1 | Perfboard, about 9×5 cm | |
 | — | 1 | RJ11–RJ11 phone cord | Modem to Saturn |
@@ -163,14 +177,16 @@ Check the polarity with a multimeter before you connect the rest of the board. T
 Do each step before the next.
 
 1. **Before you plug anything into J2 or J1:** power the board with the charger on J3. Measure U3's OUT+ to OUT- and
-   turn the trimmer until it reads 9V. These modules ship set to anything. Then check that J1's VBUS to GND reads
-   4.75–5.25V, U1's 5V pin 4.3V or more, and U1's 3V3 pin about 3.3V.
+   turn the trimmer until it reads 9V. These modules ship set to anything. D2 should light. Then check that J1's VBUS
+   to GND reads 4.75–5.25V, U1's 5V pin 4.3V or more, and U1's 3V3 pin about 3.3V.
 2. **Modem:** plug the modem into J1 and its lead into J2.
 3. **Flash and run:** plug a PC into COM as well (see [Upload and console](#upload-and-console)), flash with
    `pio run -t upload`, then open `pio device monitor`. Set up Wi-Fi (see [Wi-Fi setup](#wi-fi-setup)) with the
-   setup password from the log. The log should then show the modem connecting. Plug the Saturn into the modem's RJ11
+   setup password from the log. D3 lights once the bridge joins your Wi-Fi, and the log should then show the modem
+   connecting. Plug the Saturn into the modem's RJ11
    jack.
-4. **Line voltage:** when the log says `Dial tone on`, the Saturn's line pins should read 3–9V.
+4. **Line voltage:** when the log says `Dial tone on`, the Saturn's line pins should read 3–9V. D4 lights once the
+   modem answers a call.
 5. If the log shows `Brownout detector was triggered`, use a stronger charger or a larger C1.
 
 **Never connect the modified modem to a real phone line.** The line is tied to the board's ground, and a real line

@@ -45,6 +45,8 @@ static volatile size_t carrier_lost;  // no_carrier() progress since the last AT
 static bool configured;
 static httpd_handle_t portal;
 static esp_timer_handle_t retry_timer;
+#define LED_WIFI GPIO_NUM_14  // on while connected to your Wi-Fi
+#define LED_LINE GPIO_NUM_13  // on while a call is up
 #define SETUP_MAGIC 0x53455455
 static RTC_NOINIT_ATTR uint32_t setup_flag;  // survives esp_restart(): SETUP_MAGIC = open the setup page
 
@@ -124,6 +126,7 @@ static void escape_and_hang_up(void)
     tx("+++", 3);
     vTaskDelay(pdMS_TO_TICKS(1000));
     at("ATH0", 3000);
+    gpio_set_level(LED_LINE, 0);
 }
 
 static void modem_reset(void)
@@ -188,7 +191,10 @@ static TickType_t wait_for_dial(struct dial *d)
 static bool answer(void)
 {
     send_cmd("ATA");
-    if (wait_result(60000, true)) return true;  // some modems say OK before CONNECT
+    if (wait_result(60000, true)) {  // some modems say OK before CONNECT
+        gpio_set_level(LED_LINE, 1);
+        return true;
+    }
     ESP_LOGW(TAG, "No carrier");
     escape_and_hang_up();
     return false;
@@ -445,8 +451,12 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == IP_EVENT) {
         ESP_LOGI(TAG, "Wi-Fi connected");
+        gpio_set_level(LED_WIFI, 1);
         xSemaphoreGive(wifi_up);
-    } else if (configured && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
+        return;
+    }
+    if (id == WIFI_EVENT_STA_DISCONNECTED) gpio_set_level(LED_WIFI, 0);
+    if (configured && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
         if (portal) esp_timer_start_once(retry_timer, 30 * 1000000);  // each try scans, which can drop the phone
         else esp_wifi_connect();
     }
@@ -626,6 +636,8 @@ void app_main(void)
     // On request, stay off the saved network, or connecting to it would close the setup page.
     configured = load_config(&wifi_cfg) && !setup_requested;
     xTaskCreate(button_task, "button", 3072, NULL, 1, NULL);
+    const gpio_config_t leds = {.pin_bit_mask = 1ULL << LED_WIFI | 1ULL << LED_LINE, .mode = GPIO_MODE_OUTPUT};
+    ESP_ERROR_CHECK(gpio_config(&leds));  // both start off
     ESP_ERROR_CHECK(esp_timer_create(&(esp_timer_create_args_t){.callback = wifi_retry, .name = "wifi_retry"}, &retry_timer));
 
     rx_buf = xStreamBufferCreate(4096, 1);

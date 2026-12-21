@@ -20,6 +20,7 @@ either:
 - Dell/Lenovo RD02-D400 USB modem (Conexant CX93010), with one cut trace
 - A small 9V line voltage circuit on the same perfboard
 - One 5V 2A USB charger, on its own USB-A power input
+- Three status LEDs: power, Wi-Fi connected, and call up
 
 The [build guide](docs/README.md) has the schematic, perfboard layout, modem change, BOM and bring-up steps.
 
