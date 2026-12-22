@@ -58,6 +58,8 @@
   <text x="106" y="522" class="ref">R2</text>
   <text x="106" y="538" class="pin">1kΩ</text>
   <path d="M80 560 H100 L90 576 Z" fill="#222"/>
+  <text x="95" y="557" class="pin">+</text>
+  <text x="96" y="590" class="pin">−</text>
   <path class="w" d="M80 577 H100 M90 577 V595 M76 595 H104 M81 601 H99 M86 607 H94"/>
   <path class="w" d="M102 566 l9 -7 m-5 0 h5 v5 M104 573 l9 -7 m-5 0 h5 v5"/>
   <text x="74" y="572" class="ref" text-anchor="end">D2</text>
@@ -68,6 +70,8 @@
   <text x="216" y="522" class="ref">R3</text>
   <text x="216" y="538" class="pin">330Ω</text>
   <path d="M190 560 H210 L200 576 Z" fill="#222"/>
+  <text x="205" y="557" class="pin">+</text>
+  <text x="206" y="590" class="pin">−</text>
   <path class="w" d="M190 577 H210 M200 577 V595 M186 595 H214 M191 601 H209 M196 607 H204"/>
   <path class="w" d="M212 566 l9 -7 m-5 0 h5 v5 M214 573 l9 -7 m-5 0 h5 v5"/>
   <text x="184" y="572" class="ref" text-anchor="end">D3</text>
@@ -78,6 +82,8 @@
   <text x="326" y="522" class="ref">R4</text>
   <text x="326" y="538" class="pin">330Ω</text>
   <path d="M300 560 H320 L310 576 Z" fill="#222"/>
+  <text x="315" y="557" class="pin">+</text>
+  <text x="316" y="590" class="pin">−</text>
   <path class="w" d="M300 577 H320 M310 577 V595 M296 595 H324 M301 601 H319 M306 607 H314"/>
   <path class="w" d="M322 566 l9 -7 m-5 0 h5 v5 M324 573 l9 -7 m-5 0 h5 v5"/>
   <text x="294" y="572" class="ref" text-anchor="end">D4</text>
