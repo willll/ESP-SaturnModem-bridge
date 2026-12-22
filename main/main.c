@@ -485,12 +485,16 @@ static void usb_lib_task(void *arg)
     for (uint32_t flags;;) usb_host_lib_handle_events(portMAX_DELAY, &flags);
 }
 
+#define CONFIG_FILE "/data/config.json"
+#define CONFIG_TMP "/data/config.tmp"  // the setup page's new settings, until renamed to CONFIG_FILE
+
 // Reads Wi-Fi settings from /data/config.json, written by the setup page or `pio run -t uploadfs`.
 static bool load_config(wifi_config_t *w)
 {
     esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .max_files = 1, .format_if_mount_failed = true};
     char json[512] = "", ssid[33], pass[65];
-    FILE *f = esp_vfs_spiffs_register(&fs) == ESP_OK ? fopen("/data/config.json", "r") : NULL;
+    FILE *f = esp_vfs_spiffs_register(&fs) == ESP_OK ? fopen(CONFIG_FILE, "r") : NULL;
+    if (!f) f = fopen(CONFIG_TMP, "r");  // power lost between page_save's remove and rename
     if (f) {
         json[fread(json, 1, sizeof(json) - 1, f)] = 0;
         fclose(f);
@@ -535,13 +539,18 @@ static esp_err_t page_save(httpd_req_t *req)
     if (!valid)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "Network name must be 1-32 characters, password empty or 8-64 characters");
-    FILE *f = fopen("/data/config.json", "w");
+    // SPIFFS can't rename over a file: write a copy, then swap, so a failed write keeps the old settings.
+    FILE *f = fopen(CONFIG_TMP, "w");
     if (!f) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     fputs("{\n", f);
     json_put(f, "wifi_ssid", ssid, ",");
     json_put(f, "wifi_password", pass, "");
     fputs("}\n", f);
     bool ok = fclose(f) == 0;
+    if (ok) {
+        remove(CONFIG_FILE);  // may not exist yet
+        ok = rename(CONFIG_TMP, CONFIG_FILE) == 0;
+    }
     if (!ok) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "Setup page saved Wi-Fi network %s, restarting", ssid);
     httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
