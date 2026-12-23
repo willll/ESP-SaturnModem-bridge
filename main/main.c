@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_event.h"
@@ -34,6 +35,7 @@
 #include "lwip/tcpip.h"
 #include "netif/ppp/pppos.h"
 #include "netlink.h"
+#include "soc/rtc_cntl_reg.h"
 
 static const char *TAG = "bridge";
 static cdc_acm_dev_hdl_t modem;
@@ -616,6 +618,31 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 
 // Hold BOOT for 3 s, then let go: restarts into the setup page. Waits for the release because BOOT held
 // during a reset can select download mode.
+// tools/flash_prep.py sends this line on the COM port before every upload: the bridge restarts into the chip's
+// flashing mode itself, so esp_restart() puts the modem to rest first (modem_shutdown). Without it esptool's
+// reset cuts the modem off mid dial tone, and it hangs until power-cycled.
+#define FLASH_REQUEST "saturn-bridge flash"
+
+static void flash_request_task(void *arg)
+{
+    ESP_ERROR_CHECK(uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 256, 0, 0, NULL, 0));
+    char line[sizeof(FLASH_REQUEST)];
+    for (size_t n = 0;;) {
+        uint8_t c;
+        if (uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &c, 1, portMAX_DELAY) != 1) continue;
+        if (c != '\r' && c != '\n') {
+            if (n < sizeof(line)) line[n++] = c;  // n == sizeof(line): too long to match
+            continue;
+        }
+        if (n == sizeof(line) - 1 && !memcmp(line, FLASH_REQUEST, n)) {
+            ESP_LOGW(TAG, "Flash requested: modem to rest, then the chip's flashing mode");
+            REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);  // the ROM waits for esptool
+            esp_restart();
+        }
+        n = 0;
+    }
+}
+
 static void button_task(void *arg)
 {
     const gpio_config_t boot = {.pin_bit_mask = 1ULL << GPIO_NUM_0, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
@@ -1183,6 +1210,7 @@ void app_main(void)
     // On request, stay off the saved network, or connecting to it would close the setup page.
     configured = load_config(&wifi_cfg) && !setup_requested;
     xTaskCreate(button_task, "button", 3072, NULL, 1, NULL);
+    xTaskCreate(flash_request_task, "flash_request", 3072, NULL, 1, NULL);
     const gpio_config_t leds = {.pin_bit_mask = 1ULL << LED_WIFI | 1ULL << LED_LINE, .mode = GPIO_MODE_OUTPUT};
     ESP_ERROR_CHECK(gpio_config(&leds));  // both start off
     ESP_ERROR_CHECK(esp_timer_create(&(esp_timer_create_args_t){.callback = wifi_retry, .name = "wifi_retry"}, &retry_timer));

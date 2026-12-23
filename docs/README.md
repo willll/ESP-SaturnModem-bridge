@@ -84,6 +84,12 @@ Keep the charger on J3 and the modem in J1, and plug a PC into the DevKit's **CO
 `pio device monitor` both work there, and the modem never has to be unplugged. The native USB port can't do this job:
 the modem uses its pins.
 
+Before `upload` and `uploadfs`, `tools/flash_prep.py` asks the running bridge to put the modem to rest and wait in
+the chip's flashing mode. A reset in the middle of the dial tone otherwise leaves the modem refusing USB data
+until it is power-cycled. If the bridge doesn't answer, for example on older firmware, the upload goes on
+anyway: power-cycle the modem afterwards. Restart buttons and the BOOT button put the modem to rest too; only a
+crash or a power dip still can't.
+
 - Espressif lists the 5V pin and the USB ports as alternative supplies, not to be used together. D1 stops the PC from
   feeding the rail, but only a diode on the DevKit itself fully stops J3 from feeding a PC whose USB port is off or low.
   **Check your board once:** with the charger on J3 and no PC on COM, put a 1 kΩ resistor between VBUS and GND of the COM
