@@ -230,7 +230,8 @@ carries 48V plus a 90V ring signal.
 - **DNS override:** `dns_override` in `data/config.json` (optional) sends names the Saturn looks up to addresses
   you choose, during internet calls only: `"dns_override": ["www.sega.com=192.168.1.50"]`, one `"name=address"` per
   entry, up to 8. Use it to point a game's old server at a new one, such as the NetLink lobby pages that
-  games like Daytona USA CCE NetLink Edition load from `www.sega.com`. With it set, the bridge is the Saturn's
+  games like Daytona USA CCE NetLink Edition load from `www.sega.com`
+  ([netlink-zone](https://github.com/willll/netlink-zone) is such a server). With it set, the bridge is the Saturn's
   DNS server: it answers those names itself, asks your router for the others, and logs each name the Saturn
   looks up. The Bridge tab shows the setting. The setup page keeps it when you change networks.
 
