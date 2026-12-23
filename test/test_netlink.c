@@ -187,6 +187,11 @@ int main(void)
     assert(!strcmp(url_redirect_find(rd, 3, "X.Y", "/", loc, sizeof(loc)), "http://q/"));
     assert(!url_redirect_find(rd, 3, "x.y", "/0123456789012345678901234567890123456789012345678901234567890", loc, sizeof(loc)));  // too long
     assert(!url_redirect_find(rd, 3, "x.y", "/a\r\nSet-Cookie: x", loc, sizeof(loc)));  // never into the header
+    assert(url_redirect_parse("http://www.sega.com=http://10.0.0.5:8080", &rd[0]));  // whole site to a bare host
+    assert(!strcmp(url_redirect_find(rd, 1, "www.sega.com", "/netlink/x.html", loc, sizeof(loc)), "http://10.0.0.5:8080/netlink/x.html"));
+    assert(!strcmp(url_redirect_find(rd, 1, "www.sega.com", "/", loc, sizeof(loc)), "http://10.0.0.5:8080/"));
+    assert(url_redirect_parse("http://www.sega.com/netlink/=http://z/zone", &rd[0]));
+    assert(!strcmp(url_redirect_find(rd, 1, "www.sega.com", "/netlink/a", loc, sizeof(loc)), "http://z/zone/a"));
 
     // config.json arrays of strings
     char items[3][16];

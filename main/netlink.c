@@ -464,7 +464,9 @@ const char *url_redirect_find(const struct url_redirect *r, int n, const char *h
     for (int i = 0; i < n; i++) {
         size_t pn = strlen(r[i].path);
         if (strlen(r[i].host) != hn || strncasecmp(r[i].host, host, hn) || strncmp(r[i].path, uri, pn)) continue;
-        int len = snprintf(out, size, "%s%s", r[i].to, uri + pn);
+        size_t tn = strlen(r[i].to);  // a matched "/" goes back between the new URL and the rest of the path
+        const char *slash = r[i].path[pn - 1] == '/' && r[i].to[tn - 1] != '/' ? "/" : "";
+        int len = snprintf(out, size, "%s%s%s", r[i].to, slash, uri + pn);
         return len >= 0 && (size_t)len < size && url_chars(out, len) ? out : NULL;
     }
     return NULL;
