@@ -3,6 +3,7 @@
 // to Wi-Fi (web browser) or tunnels a peer-to-peer NetLink game to another bridge or DreamPi over UDP.
 // Modem command sequence and timings follow DreamPi (github.com/Kazade/dreampi).
 #include <ctype.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <math.h>
 #include <string.h>
@@ -10,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "driver/gpio.h"
+#include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -43,12 +45,57 @@ static struct netif ppp_netif;
 static volatile bool in_ppp, ppp_up;
 static volatile size_t carrier_lost;  // no_carrier() progress since the last AT command
 static bool configured;
-static httpd_handle_t portal;
+static httpd_handle_t portal, home;
+static char setup_pass[11];  // of the setup network, and the home network page
 static esp_timer_handle_t retry_timer;
 #define LED_WIFI GPIO_NUM_14  // on while connected to your Wi-Fi
 #define LED_LINE GPIO_NUM_13  // on while a call is up
+// What the web page shows. shortcut: read without a lock; a torn read garbles one refresh at worst.
+static char line_state[64] = "starting", last_number[32];
+static int64_t line_since;
+static unsigned calls, wifi_drops;
+static int wifi_reason;
+// The last LOG_SIZE bytes of the log, for the web page.
+#define LOG_SIZE 4096
+static char log_ring[LOG_SIZE];
+static size_t log_pos;  // bytes logged since boot
+static portMUX_TYPE log_mux = portMUX_INITIALIZER_UNLOCKED;
+static vprintf_like_t uart_vprintf;
 #define SETUP_MAGIC 0x53455455
 static RTC_NOINIT_ATTR uint32_t setup_flag;  // survives esp_restart(): SETUP_MAGIC = open the setup page
+
+static void set_line(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line_state, sizeof(line_state), fmt, ap);
+    va_end(ap);
+    line_since = esp_timer_get_time();
+}
+
+// Own function, so its line buffer is off the stack again before the serial console prints.
+static void __attribute__((noinline)) log_store(const char *fmt, va_list ap)
+{
+    char line[160];  // longer lines are cut short on the page only
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    if (n <= 0) return;
+    if (n >= (int)sizeof(line)) {
+        n = sizeof(line) - 1;
+        line[n - 1] = '\n';
+    }
+    taskENTER_CRITICAL(&log_mux);
+    for (int i = 0; i < n; i++) log_ring[log_pos++ % LOG_SIZE] = line[i];
+    taskEXIT_CRITICAL(&log_mux);
+}
+
+static int log_vprintf(const char *fmt, va_list ap)
+{
+    va_list copy;
+    va_copy(copy, ap);
+    log_store(fmt, copy);
+    va_end(copy);
+    return uart_vprintf(fmt, ap);
+}
 
 static void tx(const void *data, size_t len)
 {
@@ -155,6 +202,7 @@ static TickType_t wait_for_dial(struct dial *d)
         vTaskDelay(pdMS_TO_TICKS(500));
     }
     ESP_LOGI(TAG, "Dial tone on, waiting for the Saturn to dial");
+    set_line("dial tone, waiting for the Saturn to dial");
 
     char number[32];
     size_t n = 0;
@@ -177,6 +225,8 @@ static TickType_t wait_for_dial(struct dial *d)
             number[n] = 0;
             *d = dial_parse(number);
             ESP_LOGI(TAG, "Saturn dialed %s (mode %d)", number, d->mode);
+            strcpy(last_number, number);
+            set_line("Saturn dialed %s", number);
             if (d->mode != DIAL_IGNORE) break;
             n = 0;  // e.g. *70: keep the dial tone for the real number
         }
@@ -193,9 +243,12 @@ static bool answer(void)
     send_cmd("ATA");
     if (wait_result(60000, true)) {  // some modems say OK before CONNECT
         gpio_set_level(LED_LINE, 1);
+        calls++;
+        set_line("call answered");
         return true;
     }
     ESP_LOGW(TAG, "No carrier");
+    set_line("no carrier: the Saturn's modem didn't connect");
     escape_and_hang_up();
     return false;
 }
@@ -280,6 +333,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (d->mode == DIAL_WAIT) {
         ESP_LOGI(TAG, "Waiting up to 2 min for an opponent on TCP 65432%s", d->game[0] ? " and the match server" : "");
+        set_line("game call, waiting for an opponent");
         int one = 1;
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));  // accept() polls every second
@@ -320,6 +374,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
         uint8_t ip[4];
         uint16_t ext;
         ESP_LOGI(TAG, "Asking the match server for a game %s opponent", d->game);
+        set_line("game call, asking the match server");
         for (int tries = 0; !ok && !hung_up() && tries < 5; tries++) {  // netlink.py retries for 10 s
             if (tries) vTaskDelay(pdMS_TO_TICKS(1000));
             ok = stun(20002, ip, &ext) && match_service("match", d->game, ip, ext, peer) == 1;
@@ -327,6 +382,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
     } else {
         memcpy(&a.sin_addr.s_addr, d->ip, 4);
         ESP_LOGI(TAG, "Calling %s", inet_ntoa(a.sin_addr));
+        set_line("game call, calling %s", inet_ntoa(a.sin_addr));
         for (int tries = 0; !ok && !hung_up() && tries < 5; tries++) {  // netlink.py retries for 10 s
             if (tries) {
                 close(s);
@@ -343,6 +399,8 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
     }
     close(s);
     ESP_LOGI(TAG, "%s", ok ? "Opponent found" : "No opponent");
+    if (ok) set_line("game call with %s", inet_ntoa(peer->sin_addr));
+    else set_line("game call, no opponent");
     return ok;
 }
 
@@ -389,6 +447,7 @@ static void nl_exchange(const struct dial *d, const struct sockaddr_in *peer)
     }
     close(s);
     ESP_LOGI(TAG, "NetLink call ended");
+    set_line("game call ended");
 }
 
 static void serve_netlink(const struct dial *d)
@@ -404,6 +463,7 @@ static void serve_netlink(const struct dial *d)
 static void serve_ppp(void)
 {
     if (!answer()) return;
+    set_line("internet call, starting PPP");
     in_ppp = true;
     esp_netif_dns_info_t dns;
     esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
@@ -435,9 +495,11 @@ static void ppp_status_cb(ppp_pcb *pcb, int err, void *ctx)
     ppp_up = err == PPPERR_NONE;
     if (ppp_up) {
         ESP_LOGI(TAG, "PPP up");
+        set_line("internet call, PPP up");
         ip_napt_enable_no(ppp_netif.num, 1);
     } else {
         ESP_LOGI(TAG, "PPP down (%d)", err);
+        set_line("internet call ended");
         xSemaphoreGive(ppp_done);
     }
 }
@@ -455,7 +517,13 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         xSemaphoreGive(wifi_up);
         return;
     }
-    if (id == WIFI_EVENT_STA_DISCONNECTED) gpio_set_level(LED_WIFI, 0);
+    if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        // 201 = network not found (wrong name, 5 GHz only, out of reach), 15 or 204 = wrong password
+        wifi_reason = ((wifi_event_sta_disconnected_t *)data)->reason;
+        wifi_drops++;
+        ESP_LOGW(TAG, "Wi-Fi not connected, reason %d", wifi_reason);
+        gpio_set_level(LED_WIFI, 0);
+    }
     if (configured && (id == WIFI_EVENT_STA_START || id == WIFI_EVENT_STA_DISCONNECTED)) {
         if (portal) esp_timer_start_once(retry_timer, 30 * 1000000);  // each try scans, which can drop the phone
         else esp_wifi_connect();
@@ -489,6 +557,10 @@ static void usb_lib_task(void *arg)
 #define CONFIG_TMP "/data/config.tmp"  // the setup page's new settings, until renamed to CONFIG_FILE
 
 // Reads Wi-Fi settings from /data/config.json, written by the setup page or `pio run -t uploadfs`.
+static char hostname[33];  // optional "hostname" in config.json; empty keeps ESP-IDF's default
+// Optional login of the home network page; an empty password means the setup password, an empty user any user.
+static char web_user[33], web_pass[65];
+
 static bool load_config(wifi_config_t *w)
 {
     esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .max_files = 1, .format_if_mount_failed = true};
@@ -503,23 +575,152 @@ static bool load_config(wifi_config_t *w)
         return false;
     memcpy(w->sta.ssid, ssid, strlen(ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
     memcpy(w->sta.password, pass, strlen(pass));
+    if (json_get(json, "hostname", hostname, sizeof(hostname)) && hostname[0] && !hostname_ok(hostname)) {
+        ESP_LOGW(TAG, "Ignoring hostname '%s': use 1-32 letters, digits or '-'", hostname);
+        hostname[0] = 0;
+    }
+    json_get(json, "web_user", web_user, sizeof(web_user));
+    json_get(json, "web_password", web_pass, sizeof(web_pass));
+    if (strchr(web_user, ':')) {  // Basic auth can't carry it
+        ESP_LOGW(TAG, "Ignoring web_user: it can't contain ':'");
+        web_user[0] = 0;
+    }
     ESP_LOGI(TAG, "Wi-Fi network: %s", ssid);
     return true;
 }
 
+// Status, recent log and Wi-Fi form; the script refreshes status and log every 2 s.
 static esp_err_t page_get(httpd_req_t *req)
 {
     return httpd_resp_sendstr(req,
-        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'><title>Saturn bridge Wi-Fi</title></head>"
-        "<body style='font-family:sans-serif;max-width:24em;margin:2em auto;padding:0 1em'>"
-        "<h1>Saturn bridge Wi-Fi</h1><p>2.4 GHz networks only.</p><form method=post action=/save>"
-        "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off "
-        "autocapitalize=none autocorrect=off spellcheck=false></p>"
-        "<p><label for=p>Password (leave blank if the network has none)</label><br>"
-        "<input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>"
-        "<br><label><input type=checkbox onchange=\"p.type=checked?'text':'password'\"> Show password</label></p>"
-        "<p><button>Save and restart</button></p></form></body></html>");
+        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>\n"
+        "<meta name=viewport content='width=device-width,initial-scale=1'><title>Saturn modem bridge</title><style>\n"
+        "body{font-family:sans-serif;max-width:52em;margin:1em auto;padding:0 1em}h2{margin:1.2em 0 .4em}\n"
+        "table{border-collapse:collapse;width:100%}td{padding:.3em .5em;border-bottom:1px solid #ddd;vertical-align:top}\n"
+        "td:first-child{color:#555;white-space:nowrap;width:1%}#up{color:#777;font-size:90%}td,pre{overflow-wrap:anywhere}\n"
+        "input:not([type=checkbox]){width:100%;max-width:24em;padding:.4em;font-size:1em;box-sizing:border-box}\n"
+        "pre{background:#111;color:#ddd;padding:.5em;height:24em;overflow:auto;font-size:12px;white-space:pre-wrap;margin:0 0 .5em}\n"
+        "</style></head><body><h1>Saturn modem bridge</h1>\n"
+        "<h2>Status</h2><table id=st></table><p id=up>Loading...</p>\n"
+        "<h2>Log</h2><pre id=lg></pre><a href=/log download=saturn-bridge-log.txt>Download log</a> <button id=rs>Restart bridge</button>\n"
+        "<h2>Wi-Fi settings</h2><p>2.4 GHz networks only.</p><form method=post action=/save>\n"
+        "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
+        "<p><label for=p>Password (leave blank if the network has none)</label><br><input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>\n"
+        "<br><label><input type=checkbox onchange=\"p.type=checked?'text':'password'\"> Show password</label></p>\n"
+        "<p><button>Save and restart</button></p></form>\n"
+        "<script>\n"
+        "async function poll(){try{\n"
+        "let t=await(await fetch('/status',{cache:'no-store'})).text();st.textContent='';\n"
+        "for(let l of t.split('\\n'))if(l){let i=l.indexOf('\\t'),r=st.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
+        "let end=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=await(await fetch('/log',{cache:'no-store'})).text();if(end)lg.scrollTop=lg.scrollHeight;\n"
+        "up.textContent='Updated '+new Date().toLocaleTimeString()+', every 2 s'}\n"
+        "catch(e){up.textContent='The bridge is not answering ('+new Date().toLocaleTimeString()+')'}setTimeout(poll,2000)}\n"
+        "rs.onclick=async()=>{if(!confirm('Restart the bridge? A call in progress is cut.'))return;up.textContent='Restarting...';await fetch('/restart',{method:'POST'}).catch(()=>{})};poll()\n"
+        "</script></body></html>\n");
+}
+
+static const char *wifi_reason_text(int r)
+{
+    switch (r) {
+    case 201: return "network not found: name, 2.4 GHz, hidden or out of reach";
+    case 15: case 204: return "wrong password?";
+    case 202: return "login refused";
+    case 203: return "association failed";
+    case 200: return "signal lost";
+    case 8: return "left the network";
+    default: return "see wifi_err_reason_t in ESP-IDF";
+    }
+}
+
+static const char *reset_text(esp_reset_reason_t r)
+{
+    switch (r) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_EXT: return "reset pin";
+    case ESP_RST_SW: return "restarted by the firmware";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "watchdog: something hung";
+    case ESP_RST_BROWNOUT: return "brownout: the 5V supply dipped";
+    default: return "other";
+    }
+}
+
+static void row(char *out, size_t cap, size_t *n, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int r = *n < cap ? vsnprintf(out + *n, cap - *n, fmt, ap) : 0;
+    va_end(ap);
+    if (r > 0) *n = *n + r < cap ? *n + r : cap - 1;
+}
+
+// One "label<TAB>value" line per row, for the page's table.
+static esp_err_t status_get(httpd_req_t *req)
+{
+    char out[1200];
+    size_t n = 0;
+    int64_t up = esp_timer_get_time() / 1000000, since = (esp_timer_get_time() - line_since) / 1000000;
+    row(out, sizeof(out), &n, "Uptime\t%lldh %02lldm %02llds\n", up / 3600, up / 60 % 60, up % 60);
+    row(out, sizeof(out), &n, "Phone line\t%s, for %llds\n", line_state, since);
+    row(out, sizeof(out), &n, "Last number dialed\t%s\n", last_number[0] ? last_number : "none yet");
+    row(out, sizeof(out), &n, "Calls answered\t%u\n", calls);
+    row(out, sizeof(out), &n, "Modem\t%s\n", modem ? "connected" : "not found: plug it into J1");
+    wifi_ap_record_t ap;
+    esp_netif_ip_info_t ip;
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK && esp_netif_get_ip_info(sta, &ip) == ESP_OK) {
+        row(out, sizeof(out), &n, "Wi-Fi\t%s, channel %d, signal %d dBm\n", (char *)ap.ssid, ap.primary, ap.rssi);
+        row(out, sizeof(out), &n, "IP address\t" IPSTR ", gateway " IPSTR "\n", IP2STR(&ip.ip), IP2STR(&ip.gw));
+    } else {
+        row(out, sizeof(out), &n, "Wi-Fi\tnot connected\n");
+    }
+    if (wifi_drops)
+        row(out, sizeof(out), &n, "Wi-Fi failures\t%u, last: reason %d, %s\n", wifi_drops, wifi_reason,
+            wifi_reason_text(wifi_reason));
+    row(out, sizeof(out), &n, "Name on network\t%s\n", hostname[0] ? hostname : CONFIG_LWIP_LOCAL_HOSTNAME);
+    row(out, sizeof(out), &n, "Setup network\t%s\n", portal ? "open: SaturnBridge-Setup" : "closed");
+    row(out, sizeof(out), &n, "Free memory\t%u KB, lowest %u KB\n", (unsigned)esp_get_free_heap_size() / 1024,
+        (unsigned)esp_get_minimum_free_heap_size() / 1024);
+    row(out, sizeof(out), &n, "Last restart\t%s\n", reset_text(esp_reset_reason()));
+    const esp_app_desc_t *app = esp_app_get_description();
+    row(out, sizeof(out), &n, "Firmware\tbuilt %s %s, ESP-IDF %s\n", app->date, app->time, app->idf_ver);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, out, n);
+}
+
+// The last LOG_SIZE bytes of the log, from the first whole line.
+static esp_err_t log_get(httpd_req_t *req)
+{
+    char *copy = malloc(LOG_SIZE);
+    if (!copy) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    taskENTER_CRITICAL(&log_mux);
+    size_t pos = log_pos, start = pos % LOG_SIZE, n = pos < LOG_SIZE ? pos : LOG_SIZE;
+    if (pos < LOG_SIZE) {
+        memcpy(copy, log_ring, n);
+    } else {
+        memcpy(copy, log_ring + start, LOG_SIZE - start);
+        memcpy(copy + LOG_SIZE - start, log_ring, start);
+    }
+    taskEXIT_CRITICAL(&log_mux);
+    char *p = copy;
+    if (pos > LOG_SIZE) {  // the oldest line lost its start
+        char *nl = memchr(copy, '\n', n);
+        if (nl) p = nl + 1;
+    }
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_send(req, p, copy + n - p);
+    free(copy);
+    return err;
+}
+
+static esp_err_t restart_post(httpd_req_t *req)
+{
+    ESP_LOGW(TAG, "Restart requested from the web page");
+    httpd_resp_sendstr(req, "Restarting");
+    vTaskDelay(pdMS_TO_TICKS(500));  // let the response reach the browser
+    esp_restart();
+    return ESP_OK;
 }
 
 static esp_err_t page_save(httpd_req_t *req)
@@ -544,7 +745,10 @@ static esp_err_t page_save(httpd_req_t *req)
     if (!f) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     fputs("{\n", f);
     json_put(f, "wifi_ssid", ssid, ",");
-    json_put(f, "wifi_password", pass, "");
+    json_put(f, "wifi_password", pass, ",");
+    json_put(f, "hostname", hostname, ",");  // keep what was set from a PC
+    json_put(f, "web_user", web_user, ",");
+    json_put(f, "web_password", web_pass, "");
     fputs("}\n", f);
     bool ok = fclose(f) == 0;
     if (ok) {
@@ -564,6 +768,58 @@ static esp_err_t page_save(httpd_req_t *req)
 }
 
 #define PORTAL_URL "http://192.168.4.1/"
+
+// shortcut: Basic auth over plain HTTP, so anyone sniffing your Wi-Fi can read the password; fine at home.
+static bool allowed(httpd_req_t *req)
+{
+    char auth[160] = "", origin[80] = "", host[64] = "http://";
+    httpd_req_get_hdr_value_str(req, "Authorization", auth, sizeof(auth));
+    if (!basic_auth_ok(auth, web_user, web_pass[0] ? web_pass : setup_pass)) {
+        httpd_resp_set_status(req, "401 Unauthorized");
+        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Saturn bridge\"");
+        httpd_resp_sendstr(req, "Login required: web_user and web_password from config.json, or else the setup "
+                                "password shown in the serial log");
+        return false;
+    }
+    // Another site's form must not ride on the password the browser remembers.
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_ERR_NOT_FOUND &&
+        (httpd_req_get_hdr_value_str(req, "Host", host + 7, sizeof(host) - 7) != ESP_OK || strcmp(origin, host))) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Open the page from the bridge itself");
+        return false;
+    }
+    return true;
+}
+
+static esp_err_t home_get(httpd_req_t *req) { return allowed(req) ? page_get(req) : ESP_OK; }
+static esp_err_t home_save(httpd_req_t *req) { return allowed(req) ? page_save(req) : ESP_OK; }
+static esp_err_t home_status(httpd_req_t *req) { return allowed(req) ? status_get(req) : ESP_OK; }
+static esp_err_t home_log(httpd_req_t *req) { return allowed(req) ? log_get(req) : ESP_OK; }
+static esp_err_t home_restart(httpd_req_t *req) { return allowed(req) ? restart_post(req) : ESP_OK; }
+
+// The Wi-Fi form on your home network too, at the bridge's own address, behind the setup password.
+static void start_home_page(void)
+{
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_open_sockets = 2;  // 4 sockets in all, leaving room for a game call
+    cfg.lru_purge_enable = true;
+    cfg.stack_size = 6144;  // status_get's buffer
+    if (httpd_start(&home, &cfg) != ESP_OK) {
+        ESP_LOGE(TAG, "Settings page failed to start");
+        return;
+    }
+    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = home_get});
+    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = home_save});
+    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/status", .method = HTTP_GET, .handler = home_status});
+    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/log", .method = HTTP_GET, .handler = home_log});
+    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/restart", .method = HTTP_POST, .handler = home_restart});
+    esp_netif_ip_info_t ip;
+    esp_netif_get_ip_info(sta, &ip);
+    if (web_pass[0])  // a password you chose may be reused elsewhere: keep it out of the log
+        ESP_LOGI(TAG, "Settings page: http://" IPSTR "/, login from config.json", IP2STR(&ip.ip));
+    else
+        ESP_LOGI(TAG, "Settings page: http://" IPSTR "/, %s%spassword %s", IP2STR(&ip.ip), web_user[0] ? "user " : "",
+                 web_user[0] ? web_user : "", setup_pass);
+}
 
 // Captive portal: phones check a known URL to detect sign-in pages; any unknown URL lands on the form.
 static esp_err_t page_redirect(httpd_req_t *req, httpd_err_code_t err)
@@ -613,11 +869,9 @@ static void setup_password(char pass[11])
 // "SaturnBridge-Setup" network with the Wi-Fi form at http://192.168.4.1, as a captive portal.
 static void start_setup_portal(void)
 {
-    char pass[11];
-    setup_password(pass);
     wifi_config_t ap = {.ap = {.ssid = "SaturnBridge-Setup", .ssid_len = strlen("SaturnBridge-Setup"), .channel = 1,
                                .max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};
-    strcpy((char *)ap.ap.password, pass);
+    strcpy((char *)ap.ap.password, setup_pass);
     // shortcut: AP+STA retries your router every 30 s; a scan can briefly drop the setup page, retry if so.
     ESP_ERROR_CHECK(esp_wifi_set_mode(configured ? WIFI_MODE_APSTA : WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
@@ -629,16 +883,21 @@ static void start_setup_portal(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 4;  // the server itself uses 3, dns_task 1
     cfg.lru_purge_enable = true;  // phones leave idle connections open
+    cfg.stack_size = 6144;  // status_get's buffer
     ESP_ERROR_CHECK(httpd_start(&portal, &cfg));
     httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = page_get});
     httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = page_save});
+    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/status", .method = HTTP_GET, .handler = status_get});
+    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/log", .method = HTTP_GET, .handler = log_get});
+    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/restart", .method = HTTP_POST, .handler = restart_post});
     httpd_register_err_handler(portal, HTTPD_404_NOT_FOUND, page_redirect);
     xTaskCreate(dns_task, "dns", 4096, NULL, 5, NULL);
-    ESP_LOGW(TAG, "Wi-Fi setup: join the 'SaturnBridge-Setup' network, password %s, and open http://192.168.4.1", pass);
+    ESP_LOGW(TAG, "Wi-Fi setup: join the 'SaturnBridge-Setup' network, password %s, and open http://192.168.4.1", setup_pass);
 }
 
 void app_main(void)
 {
+    uart_vprintf = esp_log_set_vprintf(log_vprintf);  // keep a copy of the log for the web page
     wifi_config_t wifi_cfg = {0};
     bool setup_requested = setup_flag == SETUP_MAGIC;
     setup_flag = 0;
@@ -663,6 +922,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     sta = esp_netif_create_default_wifi_sta();
     ap_netif = esp_netif_create_default_wifi_ap();
+    if (hostname[0]) ESP_ERROR_CHECK(esp_netif_set_hostname(sta, hostname));  // before DHCP starts
     wifi_init_config_t wifi_init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&wifi_init));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
@@ -671,6 +931,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));  // power save can hold back game packets for 100 ms or more
+    setup_password(setup_pass);
     if (!configured || !xSemaphoreTake(wifi_up, pdMS_TO_TICKS(60000))) {
         start_setup_portal();
         // The setup page restarts the board once saved. Opened by the button, it gives up after 10 minutes.
@@ -679,6 +940,7 @@ void app_main(void)
         portal = NULL;
         esp_wifi_set_mode(WIFI_MODE_STA);
     }
+    start_home_page();
 
     // PPP server: ESP is 192.168.167.1, Saturn gets 192.168.167.2. No PAP/CHAP required.
     ip4_addr_t addr;
@@ -702,6 +964,7 @@ void app_main(void)
         .data_cb = rx_cb,
     };
     ESP_LOGI(TAG, "Waiting for USB modem");
+    set_line("waiting for the modem");
     while (cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &dev_cfg, &modem) != ESP_OK) {}
     cdc_acm_host_set_control_line_state(modem, true, true);  // DTR on, or the modem hangs up / ignores us
 
@@ -713,6 +976,7 @@ void app_main(void)
             serve_ppp();
         } else if (d.mode == DIAL_UNSUPPORTED) {
             ESP_LOGW(TAG, "Number not supported (XBAND?), not answering");
+            set_line("number not supported, not answered");
         } else {
             serve_netlink(&d);
         }

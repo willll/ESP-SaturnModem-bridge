@@ -131,6 +131,28 @@ int main(void)
     assert(!dns_answer(q, qn, portal_ip, r, qn - 1));         // reply would not fit
     q[2] |= 0x80;
     assert(!dns_answer(q, qn, portal_ip, r, sizeof(r)));      // a response, not a query
+    assert(hostname_ok("saturn-bridge") && hostname_ok("a") && hostname_ok("A1234567890123456789012345678901"));
+    assert(!hostname_ok("") && !hostname_ok("-a") && !hostname_ok("a-") && !hostname_ok("my bridge") &&
+           !hostname_ok("bridge.local") && !hostname_ok("A12345678901234567890123456789012"));
+
+    const char *pw = "abcde23456";
+    assert(basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Ng==", "", pw));   // admin:abcde23456
+    assert(basic_auth_ok("Basic OmFiY2RlMjM0NTY=", "", pw));           // empty user name
+    assert(!basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1", "", pw));      // password one short
+    assert(!basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Njc=", "", pw));  // one too long
+    assert(!basic_auth_ok("Basic YWJjZGUyMzQ1Ng==", "", pw));          // no colon
+    assert(!basic_auth_ok("Basic YTpiOmFiY2RlMjM0NTY=", "", pw));      // a:b:abcde23456 is user a, password b:...
+    assert(!basic_auth_ok("Basic dTphYmNkZTIzNDU2AHg=", "", pw));      // NUL then extra bytes
+    assert(!basic_auth_ok("Bearer YWRtaW46YWJjZGUyMzQ1Ng==", "", pw) && !basic_auth_ok("", "", pw));
+    assert(!basic_auth_ok("Basic YWRtaW46YWJj*GUyMzQ1Ng==", "", pw));  // not base64
+    assert(basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Ng==", "admin", pw));   // user must match when set
+    assert(!basic_auth_ok("Basic OmFiY2RlMjM0NTY=", "admin", pw));          // empty user
+    assert(!basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Ng==", "admi", pw));    // user one short
+    assert(!basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Ng==", "adminx", pw));  // user one too long
+    char hdr[400] = "Basic ";
+    memset(hdr + 6, 'A', sizeof(hdr) - 7);
+    assert(!basic_auth_ok(hdr, "", pw));                               // longer than the buffer
+
     puts("ok");
     return 0;
 }

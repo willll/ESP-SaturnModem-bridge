@@ -56,7 +56,8 @@ makes everything one board.
 
 3. While the green LED is off, the setup network is open. Join the **SaturnBridge-Setup** Wi-Fi network, with the
    password shown in the monitor, and enter your own network's name and password (2.4 GHz only). The green LED lights
-   once the bridge is on your Wi-Fi. More in [Wi-Fi setup](docs/README.md#wi-fi-setup).
+   once the bridge is on your Wi-Fi. Later, the same page is at the bridge's own address on your network, behind
+   the same password, or your own login set in `data/config.json`. More in [Wi-Fi setup](docs/README.md#wi-fi-setup).
 4. Plug the Saturn into the modem's RJ11 jack and dial. The yellow LED lights when the modem answers:
 
 | Dial | What happens |
@@ -72,7 +73,8 @@ see [Dialing from the Saturn](docs/README.md#dialing-from-the-saturn).
 
 ## Troubleshooting
 
-Watch `pio device monitor` while you test: each step is logged.
+Watch `pio device monitor`, or the bridge's web page (status and the recent log), while you test: each step is
+logged.
 
 | Symptom | Check |
 |---------|-------|
@@ -90,7 +92,7 @@ Watch `pio device monitor` while you test: each step is logged.
 | `main/main.c` | Modem, Wi-Fi, setup page, PPP and game tunnel |
 | `main/netlink.c` | Parsing and packet format, with no ESP-IDF dependency |
 | `test/test_netlink.c` | Test for `netlink.c`, runs on a PC |
-| `data/config.example.json` | Copy to `data/config.json` (ignored by git) for optional Wi-Fi settings, then `pio run -t uploadfs` |
+| `data/config.example.json` | Copy to `data/config.json` (ignored by git) for optional Wi-Fi settings and network name, then `pio run -t uploadfs` |
 
 Run the test:
 

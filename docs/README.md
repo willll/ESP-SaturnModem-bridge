@@ -204,11 +204,23 @@ carries 48V plus a 90V ring signal.
   - Phones may warn that the setup network has no internet; stay connected anyway, or the phone may switch away.
   - The setup network closes as soon as the bridge connects to your Wi-Fi. It retries the saved network every 30 s,
     which can briefly drop your phone.
+- **From your home network:** once the bridge is on your Wi-Fi, the same page is at its own address, such as
+  **http://192.168.1.16** (the log shows it as `Settings page:`; your router's device list shows it too). The
+  browser asks for a login: `web_user` and `web_password` from `data/config.json`. Left empty, any user name works
+  and the password is the setup password. The login is sent unencrypted, so only use this page on a network you
+  trust.
+- **What the page shows:** status (phone line, last number dialed, modem, Wi-Fi signal and the last connection
+  failure, IP address, memory, why the board last restarted, firmware build), the last 4 KB of the log with a
+  download link, and a restart button. Status and log refresh every 2 s. The setup network's page shows the same,
+  which helps when the bridge can't join your Wi-Fi.
 - **Changing networks later:** while the bridge is running, hold the DevKit's **BOOT** button for 3 seconds, then let
   go. It restarts with the setup page open. Any call in progress is cut. If nothing is saved within 10 minutes, it
   restarts with the old settings.
 - **From a PC instead:** copy `data/config.example.json` to `data/config.json`, fill it in and run
   `pio run -t uploadfs`. This overwrites whatever the setup page saved.
+- **Name on your network:** `hostname` in `data/config.json` (optional, 1–32 letters, digits or `-`) is the name
+  the bridge gives your router, shown in its list of devices. Without it, the bridge shows up as `espressif`. The
+  setup page keeps it when you change networks.
 
 ## Dialing from the Saturn
 

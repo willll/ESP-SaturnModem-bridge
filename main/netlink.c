@@ -192,6 +192,34 @@ bool match_parse(const char *j, uint8_t ip[4], uint16_t *port)
     return v > 0 && v <= 65535;
 }
 
+bool hostname_ok(const char *s)
+{
+    size_t n = strlen(s);
+    if (n < 1 || n > 32 || s[0] == '-' || s[n - 1] == '-') return false;
+    for (; *s; s++)
+        if (!isalnum((unsigned char)*s) && *s != '-') return false;
+    return true;
+}
+
+bool basic_auth_ok(const char *header, const char *user, const char *pass)
+{
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char out[128];
+    size_t n = 0;
+    unsigned acc = 0, bits = 0;
+    if (strncmp(header, "Basic ", 6)) return false;
+    for (const char *p = header + 6; *p && *p != '='; p++) {
+        const char *c = strchr(b64, *p);
+        if (!c || n == sizeof(out)) return false;
+        acc = (acc << 6 | (unsigned)(c - b64)) & 0xffff;
+        if ((bits += 6) >= 8) out[n++] = acc >> (bits -= 8);
+    }
+    const char *colon = memchr(out, ':', n);  // the user name can't hold a colon, the password can
+    size_t len = strlen(pass), ulen = strlen(user);
+    return colon && (!ulen || ((size_t)(colon - out) == ulen && !memcmp(out, user, ulen))) &&
+           (size_t)(out + n - colon - 1) == len && !memcmp(colon + 1, pass, len);
+}
+
 bool url_decode(char *s)
 {
     char *o = s;
