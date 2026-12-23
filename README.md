@@ -92,6 +92,7 @@ logged.
 | `main/main.c` | Modem, Wi-Fi, setup page, PPP and game tunnel |
 | `main/netlink.c` | Parsing and packet format, with no ESP-IDF dependency |
 | `test/test_netlink.c` | Test for `netlink.c`, runs on a PC |
+| `tools/netlink_zone_test.py` | Test lobby pages and IRC chat server, to find how the games' NetLink Zone lobby connected (with `dns_override`) |
 | `data/config.example.json` | Copy to `data/config.json` (ignored by git) for optional Wi-Fi settings and network name, then `pio run -t uploadfs` |
 
 Run the test:

@@ -10,6 +10,18 @@ static void ip_is(const char *num, int a, int b, int c, int d)
     assert(x.mode == DIAL_CALL && x.ip[0] == a && x.ip[1] == b && x.ip[2] == c && x.ip[3] == d);
 }
 
+static struct {
+    uint8_t b[512];
+    size_t n;
+} sink;
+
+static void sink_put(void *ctx, const void *data, size_t n)
+{
+    assert(ctx == &sink && sink.n + n <= sizeof(sink.b));
+    memcpy(sink.b + sink.n, data, n);
+    sink.n += n;
+}
+
 int main(void)
 {
     assert(dial_parse("5551234").mode == DIAL_PPP);
@@ -42,6 +54,10 @@ int main(void)
     nl_pack(&t, (const uint8_t *)"D", 1, pkt);
     n = nl_pack(&t, (const uint8_t *)"E", 1, pkt);
     assert(nl_unpack(pkt, n, &next, out) == 3 && !memcmp(out, "CDE", 3) && next == 4);
+
+    // More than 4 packets lost: the missed chunks are gone, so skip to the newest.
+    for (int i = 0; i < 7; i++) n = nl_pack(&t, (const uint8_t *)"FGHIJKL" + i, 1, pkt);
+    assert(nl_unpack(pkt, n, &next, out) == 1 && out[0] == 'L' && next == 11);
 
     // History is capped at 5 and a full packet fits netlink.py's 1024-byte receive.
     memset(big, 'x', sizeof(big));
@@ -131,6 +147,78 @@ int main(void)
     assert(!dns_answer(q, qn, portal_ip, r, qn - 1));         // reply would not fit
     q[2] |= 0x80;
     assert(!dns_answer(q, qn, portal_ip, r, sizeof(r)));      // a response, not a query
+    q[2] &= ~0x80;
+    char host[64];
+    assert(dns_query_name(q, qn, host, sizeof(host)) && !strcmp(host, "connectivitycheck.gstatic.com"));
+    assert(!dns_query_name(q, 20, host, sizeof(host)));        // truncated
+    assert(!dns_query_name(q, qn, host, 29));                  // name longer than the buffer
+    assert(dns_query_name(q, qn, host, 30));                   // exactly fits
+
+    struct dns_override ov;
+    assert(dns_override_parse("www.sega.com=192.168.1.50", &ov) && !strcmp(ov.name, "www.sega.com") && ov.ip[0] == 192 &&
+           ov.ip[3] == 50);
+    assert(!dns_override_parse("", &ov) && !dns_override_parse("a.com", &ov) && !dns_override_parse("=1.2.3.4", &ov));
+    assert(!dns_override_parse("a.com=1.2.3", &ov) && !dns_override_parse("a.com=1.2.3.256", &ov));
+    assert(!dns_override_parse("a.com=1.2.3.4x", &ov) && !dns_override_parse("a b=1.2.3.4", &ov));
+    assert(!dns_override_parse("a=1.2.3.4 b=5.6.7.8", &ov) && !dns_override_parse("a= 1.2.3.4", &ov));
+
+    // URL redirects
+    struct url_redirect rd[3];
+    char loc[64];
+    assert(url_redirect_parse("http://www.sega.com/netlink/lobby/daytona/index.html=http://10.0.0.5/zone/daytona.html", &rd[0]) &&
+           !strcmp(rd[0].host, "www.sega.com") && !strcmp(rd[0].path, "/netlink/lobby/daytona/index.html") &&
+           !strcmp(rd[0].to, "http://10.0.0.5/zone/daytona.html"));
+    assert(url_redirect_parse("http://WWW.Sega.com/netlink/=http://z.org:8080/n/", &rd[1]) && !strcmp(rd[1].path, "/netlink/"));
+    assert(url_redirect_parse("http://a.b=http://c.d/?x=1", &rd[2]) && !strcmp(rd[2].host, "a.b") && !strcmp(rd[2].path, "/") &&
+           !strcmp(rd[2].to, "http://c.d/?x=1"));
+    assert(url_redirect_parse("http://h/a=b=http://x", &rd[2]) && !strcmp(rd[2].path, "/a=b") && !strcmp(rd[2].to, "http://x"));
+    assert(!url_redirect_parse("https://a.b/=http://c.d/", &rd[2]) && !url_redirect_parse("http://a.b/=https://c.d/", &rd[2]));
+    assert(!url_redirect_parse("http://a.b:8080/=http://c.d/", &rd[2]) && !url_redirect_parse("http://=http://c.d/", &rd[2]));
+    assert(!url_redirect_parse("http://a.b/x y=http://c.d/", &rd[2]) && !url_redirect_parse("http://a.b/=http://c.d/\r\nX: 1", &rd[2]));
+    assert(!url_redirect_parse("http://a.b/=http://", &rd[2]) && !url_redirect_parse("a.b=1.2.3.4", &rd[2]));
+    assert(!url_redirect_parse("http://a=b/=http://c.d/", &rd[2]));
+    strcpy(rd[2].host, "x.y"), strcpy(rd[2].path, "/"), strcpy(rd[2].to, "http://q/");
+    assert(!strcmp(url_redirect_find(rd, 3, "www.sega.com", "/netlink/lobby/daytona/index.html", loc, sizeof(loc)),
+                   "http://10.0.0.5/zone/daytona.html"));  // first match wins
+    assert(!strcmp(url_redirect_find(rd, 3, "www.sega.com:80", "/netlink/x?a=1", loc, sizeof(loc)), "http://z.org:8080/n/x?a=1"));
+    assert(!url_redirect_find(rd, 3, "www.sega.com:8080", "/netlink/x", loc, sizeof(loc)));
+    assert(!url_redirect_find(rd, 3, "www.sega.com", "/other", loc, sizeof(loc)) && !url_redirect_find(rd, 3, "sega.com", "/netlink/", loc, sizeof(loc)));
+    assert(!url_redirect_find(rd, 1, "www.sega.com", "/netlink/", loc, sizeof(loc)));
+    assert(!strcmp(url_redirect_find(rd, 3, "X.Y", "/", loc, sizeof(loc)), "http://q/"));
+    assert(!url_redirect_find(rd, 3, "x.y", "/0123456789012345678901234567890123456789012345678901234567890", loc, sizeof(loc)));  // too long
+    assert(!url_redirect_find(rd, 3, "x.y", "/a\r\nSet-Cookie: x", loc, sizeof(loc)));  // never into the header
+
+    // config.json arrays of strings
+    char items[3][16];
+    const char *arr = "{\"hostname\": \"x\", \"dns_override\": [ \"a=1.2.3.4\" ,\"b\\\"c\"],\n \"web_user\": \"\"}";
+    assert(json_get_strings(arr, "dns_override", items[0], sizeof(items[0]), 3) == 2 && !strcmp(items[0], "a=1.2.3.4") &&
+           !strcmp(items[1], "b\"c"));
+    assert(json_get_strings(arr, "missing", items[0], sizeof(items[0]), 3) == 0);
+    assert(json_get_strings("{\"k\": []}", "k", items[0], sizeof(items[0]), 3) == 0);
+    assert(json_get_strings("{\"k\": [\"\"]}", "k", items[0], sizeof(items[0]), 3) == 1 && !items[0][0]);
+    assert(json_get_strings("{\"k\": \"a=1.2.3.4\"}", "k", items[0], sizeof(items[0]), 3) == -1);  // not an array
+    assert(json_get_strings("{\"k\": [\"a\", \"b\"]}", "k", items[0], sizeof(items[0]), 1) == -1);   // more than max
+    assert(json_get_strings("{\"k\": [\"0123456789abcdef\"]}", "k", items[0], sizeof(items[0]), 3) == -1);  // too long
+    assert(json_get_strings("{\"k\": [\"a\" \"b\"]}", "k", items[0], sizeof(items[0]), 3) == -1);   // no comma
+    assert(json_get_strings("{\"k\": [1]}", "k", items[0], sizeof(items[0]), 3) == -1);             // not strings
+    assert(json_get_strings("{\"k\": [\"a\",]}", "k", items[0], sizeof(items[0]), 3) == -1);        // trailing comma
+    assert(json_get_strings("{\"k\": [\"a\"", "k", items[0], sizeof(items[0]), 3) == -1);           // cut short
+    {
+        char json[256] = "", back[3][16];
+        strcpy(items[0], "x=1.2.3.4"), strcpy(items[1], "q\"\\"), strcpy(items[2], "");
+        FILE *f = tmpfile();
+        assert(f);
+        fputs("{\n", f);
+        json_put_strings(f, "dns_override", items[0], sizeof(items[0]), 3, ",");
+        json_put(f, "web_user", "u", "");
+        fputs("}\n", f);
+        rewind(f);
+        json[fread(json, 1, sizeof(json) - 1, f)] = 0;
+        fclose(f);
+        assert(json_get_strings(json, "dns_override", back[0], sizeof(back[0]), 3) == 3);
+        for (int i = 0; i < 3; i++) assert(!strcmp(back[i], items[i]));
+        assert(json_get(json, "web_user", v, sizeof(v)) && !strcmp(v, "u"));
+    }
     assert(hostname_ok("saturn-bridge") && hostname_ok("a") && hostname_ok("A1234567890123456789012345678901"));
     assert(!hostname_ok("") && !hostname_ok("-a") && !hostname_ok("a-") && !hostname_ok("my bridge") &&
            !hostname_ok("bridge.local") && !hostname_ok("A12345678901234567890123456789012"));
@@ -152,6 +240,40 @@ int main(void)
     char hdr[400] = "Basic ";
     memset(hdr + 6, 'A', sizeof(hdr) - 7);
     assert(!basic_auth_ok(hdr, "", pw));                               // longer than the buffer
+
+    // Call recording: a PPP frame split over two records, the other direction in between
+    uint8_t rec[64];
+    size_t used = cap_record(rec, sizeof(rec), 0, 1500000, 1, (const uint8_t *)"\x7e\xff\x7d\x23\xc0", 5);
+    used = cap_record(rec, sizeof(rec), used, 1600000, 0, (const uint8_t *)"\x7e\x7e", 2);  // empty frames
+    used = cap_record(rec, sizeof(rec), used, 2000001, 1, (const uint8_t *)"\x21\x01\x02\x00\x04\xab\xcd\x7e", 8);
+    assert(used == 48 && cap_record(rec, sizeof(rec), used, 0, 0, big, sizeof(big)) == used);  // full
+    uint32_t lt, h[4];
+    sink.n = 0;
+    assert(cap_pcap(rec, used, true, sink_put, &sink) && sink.n == 24 + 16 + 9);  // one 8-byte frame + direction
+    memcpy(&lt, sink.b + 20, 4);
+    memcpy(h, sink.b + 24, 16);
+    assert(lt == 204 && h[0] == 2 && h[1] == 1 && h[2] == 9);
+    assert(!memcmp(sink.b + 40, "\x01\xff\x03\xc0\x21\x01\x02\x00\x04", 9));  // to the Saturn, FCS gone
+    sink.n = 0;
+    assert(cap_pcap(rec, used, false, sink_put, &sink) && sink.n == 24 + 3 * 16 + 6 + 3 + 9);  // game: raw
+    memcpy(&lt, sink.b + 20, 4);
+    assert(lt == 147 && sink.b[40] == 1 && !memcmp(sink.b + 41, "\x7e\xff", 2));
+    sink.n = 0;
+    assert(cap_pcap(NULL, 0, true, sink_put, &sink) && sink.n == 24);  // nothing recorded yet
+
+    // Web page units
+    char u[24];
+    assert(!strcmp(fmt_size(u, sizeof(u), 0), "0 B") && !strcmp(fmt_size(u, sizeof(u), 1023), "1023 B"));
+    assert(!strcmp(fmt_size(u, sizeof(u), 1024), "1.00 KB") && !strcmp(fmt_size(u, sizeof(u), 12345), "12.1 KB"));
+    assert(!strcmp(fmt_size(u, sizeof(u), 10234), "9.99 KB"));
+    assert(!strcmp(fmt_size(u, sizeof(u), 10235), "10.0 KB"));  // 9.9951 KB rounds up: not "10.00 KB"
+    assert(!strcmp(fmt_size(u, sizeof(u), 150000), "146 KB") && !strcmp(fmt_size(u, sizeof(u), 65536), "64.0 KB"));
+    assert(!strcmp(fmt_size(u, sizeof(u), 1048575), "1.00 MB"));  // not "1024 KB"
+    assert(!strcmp(fmt_size(u, sizeof(u), 5ull << 30), "5.00 GB") && !strcmp(fmt_size(u, sizeof(u), 5ull << 40), "5120 GB"));
+    assert(!strcmp(fmt_duration(u, sizeof(u), -1), "0s") && !strcmp(fmt_duration(u, sizeof(u), 59), "59s"));
+    assert(!strcmp(fmt_duration(u, sizeof(u), 60), "1m 00s") && !strcmp(fmt_duration(u, sizeof(u), 3599), "59m 59s"));
+    assert(!strcmp(fmt_duration(u, sizeof(u), 3600), "1h 00m") && !strcmp(fmt_duration(u, sizeof(u), 86399), "23h 59m"));
+    assert(!strcmp(fmt_duration(u, sizeof(u), 2 * 86400 + 4 * 3600 + 59), "2d 04h"));
 
     puts("ok");
     return 0;

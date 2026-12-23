@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define DATA_SPLIT "<dataSplit>"
 #define PACKET_SPLIT "<packetSplit>"
@@ -133,23 +134,25 @@ bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4
     return false;
 }
 
-// shortcut: flat JSON only, no \u escapes; enough for config.json and the match server's replies.
+// shortcut: flat JSON only (arrays of strings at most), no \u escapes; enough for config.json and the match
+// server's replies.
+// Where the value of a top-level key starts, after its ':'; NULL if the key is missing.
+static const char *json_value(const char *j, const char *key)
+{
+    char k[40];
+    snprintf(k, sizeof(k), "\"%s\"", key);
+    for (const char *p = strstr(j, k); p; p = strstr(p + 1, k)) {  // must be followed by ':', not a string value
+        const char *q = p + strlen(k);
+        while (isspace((unsigned char)*q)) q++;
+        if (*q == ':') return q + 1;
+    }
+    return NULL;
+}
+
 static const char *json_scalar(const char *j, const char *key, char *out, size_t size)
 {
-    const char *p = j;
-    if (key) {
-        char k[40];
-        snprintf(k, sizeof(k), "\"%s\"", key);
-        for (p = strstr(j, k); p; p = strstr(p + 1, k)) {  // must be followed by ':', not a string value
-            const char *q = p + strlen(k);
-            while (isspace((unsigned char)*q)) q++;
-            if (*q == ':') {
-                p = q + 1;
-                break;
-            }
-        }
-        if (!p) return NULL;
-    }
+    const char *p = key ? json_value(j, key) : j;
+    if (!p) return NULL;
     while (isspace((unsigned char)*p) || *p == '[' || *p == ',') p++;
     bool quoted = *p == '"';
     p += quoted;
@@ -169,14 +172,47 @@ bool json_get(const char *json, const char *key, char *out, size_t size)
     return json_scalar(json, key, out, size) != NULL;
 }
 
-void json_put(FILE *f, const char *key, const char *value, const char *end)
+int json_get_strings(const char *json, const char *key, char *out, size_t size, int max)
 {
-    fprintf(f, "  \"%s\": \"", key);
+    const char *p = json_value(json, key);
+    if (!p) return 0;
+    while (isspace((unsigned char)*p)) p++;
+    if (*p++ != '[') return -1;
+    for (int n = 0;; n++) {
+        while (isspace((unsigned char)*p)) p++;
+        if (*p == ']' && !n) return 0;
+        if (n == max || *p != '"' || !(p = json_scalar(p, NULL, out + n * size, size))) return -1;
+        while (isspace((unsigned char)*p)) p++;
+        if (*p == ']') return n + 1;
+        if (*p++ != ',') return -1;
+    }
+}
+
+static void json_string(FILE *f, const char *value)
+{
+    fputc('"', f);
     for (; *value; value++) {
         if (*value == '"' || *value == '\\') fputc('\\', f);
         fputc(*value, f);
     }
-    fprintf(f, "\"%s\n", end);
+    fputc('"', f);
+}
+
+void json_put(FILE *f, const char *key, const char *value, const char *end)
+{
+    fprintf(f, "  \"%s\": ", key);
+    json_string(f, value);
+    fprintf(f, "%s\n", end);
+}
+
+void json_put_strings(FILE *f, const char *key, const char *items, size_t size, int n, const char *end)
+{
+    fprintf(f, "  \"%s\": [", key);
+    for (int i = 0; i < n; i++) {
+        if (i) fputs(", ", f);
+        json_string(f, items + i * size);
+    }
+    fprintf(f, "]%s\n", end);
 }
 
 bool match_parse(const char *j, uint8_t ip[4], uint16_t *port)
@@ -264,4 +300,172 @@ size_t dns_answer(const uint8_t *q, size_t n, const uint8_t ip[4], uint8_t *out,
         memcpy(out + i + 12, ip, 4);
     }
     return len;
+}
+
+size_t cap_record(uint8_t *buf, size_t cap, size_t used, int64_t t, int dir, const uint8_t *data, size_t n)
+{
+    if (n > 0xffff || used + 11 + n > cap) return used;
+    memcpy(buf + used, &t, 8);
+    buf[used + 8] = dir;
+    buf[used + 9] = n >> 8;
+    buf[used + 10] = n;
+    memcpy(buf + used + 11, data, n);
+    return used + 11 + n;
+}
+
+struct hdlc {
+    uint8_t buf[1600];  // MRU 1500 plus headers
+    size_t n;
+    bool esc;
+};
+
+// PPP in HDLC-like framing (RFC 1662): returns a frame's length without its FCS when a flag ends it, else 0.
+static size_t hdlc_feed(struct hdlc *h, uint8_t c)
+{
+    if (c == 0x7e) {
+        size_t n = h->n >= 4 && h->n <= sizeof(h->buf) ? h->n - 2 : 0;  // too long: dropped
+        h->n = 0;
+        h->esc = false;
+        return n;
+    }
+    if (c == 0x7d) {
+        h->esc = true;
+        return 0;
+    }
+    if (h->n < sizeof(h->buf)) h->buf[h->n] = c ^ (h->esc ? 0x20 : 0);
+    h->n++;
+    h->esc = false;
+    return 0;
+}
+
+static void pcap_packet(cap_put *put, void *ctx, int64_t t, uint8_t dir, const uint8_t *data, size_t n)
+{
+    uint32_t h[4] = {t / 1000000, t % 1000000, n + 1, n + 1};
+    put(ctx, h, sizeof(h));
+    put(ctx, &dir, 1);
+    put(ctx, data, n);
+}
+
+bool cap_pcap(const uint8_t *rec, size_t used, bool ppp, cap_put *put, void *ctx)
+{
+    struct hdlc *h = calloc(2, sizeof(*h));  // one per direction
+    if (!h) return false;
+    struct {
+        uint32_t magic;
+        uint16_t major, minor;
+        int32_t zone;
+        uint32_t sigfigs, snaplen, linktype;
+    } file = {0xa1b2c3d4, 2, 4, 0, 0, 65535, ppp ? 204 : 147};
+    put(ctx, &file, sizeof(file));
+    for (size_t i = 0; i + 11 <= used;) {
+        int64_t t;
+        memcpy(&t, rec + i, 8);
+        uint8_t dir = rec[i + 8] != 0;
+        size_t n = rec[i + 9] << 8 | rec[i + 10];
+        const uint8_t *d = rec + i + 11;
+        if (i + 11 + n > used) break;
+        i += 11 + n;
+        if (!ppp) pcap_packet(put, ctx, t, dir, d, n);
+        else
+            for (size_t k = 0; k < n; k++) {
+                size_t len = hdlc_feed(&h[dir], d[k]);
+                if (len) pcap_packet(put, ctx, t, dir, h[dir].buf, len);
+            }
+    }
+    free(h);
+    return true;
+}
+
+const char *fmt_size(char *out, size_t size, uint64_t bytes)
+{
+    static const char *const unit[] = {"B", "KB", "MB", "GB"};
+    double v = bytes;
+    int u = 0;
+    while (u < 3 && v >= 1023.5) v /= 1024, u++;  // 1023.5 KB would print as "1024 KB"
+    if (!u) snprintf(out, size, "%u B", (unsigned)bytes);
+    else snprintf(out, size, v < 9.995 ? "%.2f %s" : v < 99.95 ? "%.1f %s" : "%.0f %s", v, unit[u]);
+    return out;
+}
+
+const char *fmt_duration(char *out, size_t size, int64_t seconds)
+{
+    long long s = seconds < 0 ? 0 : seconds;
+    if (s < 60) snprintf(out, size, "%llds", s);
+    else if (s < 3600) snprintf(out, size, "%lldm %02llds", s / 60, s % 60);
+    else if (s < 86400) snprintf(out, size, "%lldh %02lldm", s / 3600, s / 60 % 60);
+    else snprintf(out, size, "%lldd %02lldh", s / 86400, s / 3600 % 24);
+    return out;
+}
+
+bool dns_query_name(const uint8_t *q, size_t n, char *out, size_t size)
+{
+    if (n < 12 || (q[2] & 0x80) || q[4] || q[5] != 1) return false;  // a query with one question
+    size_t i = 12, o = 0;
+    while (i < n && q[i]) {
+        size_t len = q[i];
+        if ((len & 0xC0) || i + 1 + len > n || o + 1 + len >= size) return false;
+        if (o) out[o++] = '.';
+        memcpy(out + o, q + i + 1, len);
+        o += len;
+        i += 1 + len;
+    }
+    out[o] = 0;
+    return i < n && o;
+}
+
+bool dns_override_parse(const char *s, struct dns_override *o)
+{
+    const char *eq = strchr(s, '=');
+    size_t len = eq ? (size_t)(eq - s) : 0;
+    unsigned a[4];
+    int used = 0;
+    if (!len || len >= sizeof(o->name) || strcspn(s, " ,") < len || strspn(eq + 1, "0123456789.") != strlen(eq + 1) ||
+        sscanf(eq + 1, "%3u.%3u.%3u.%3u%n", &a[0], &a[1], &a[2], &a[3], &used) != 4 || eq[1 + used] ||
+        (a[0] | a[1] | a[2] | a[3]) > 255)
+        return false;
+    memcpy(o->name, s, len);
+    o->name[len] = 0;
+    for (int i = 0; i < 4; i++) o->ip[i] = a[i];
+    return true;
+}
+
+// Printable ASCII, no space: safe in a Location header and a request line.
+static bool url_chars(const char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (s[i] <= ' ' || s[i] > '~') return false;
+    return true;
+}
+
+bool url_redirect_parse(const char *s, struct url_redirect *r)
+{
+    const char *sep = strncmp(s, "http://", 7) ? NULL : strstr(s + 7, "=http://");
+    if (!sep || !url_chars(s, strlen(s))) return false;
+    const char *host = s + 7, *path = host + strcspn(host, "/");
+    if (path > sep) path = sep;
+    size_t hn = path - host, pn = sep - path, tn = strlen(sep + 1);
+    if (!hn || hn >= sizeof(r->host) || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") < hn ||
+        pn >= sizeof(r->path) || tn >= sizeof(r->to) || tn == 7)
+        return false;
+    memcpy(r->host, host, hn);
+    r->host[hn] = 0;
+    if (pn) memcpy(r->path, path, pn);
+    else r->path[0] = '/', pn = 1;  // "http://host" is the whole site
+    r->path[pn] = 0;
+    memcpy(r->to, sep + 1, tn + 1);
+    return true;
+}
+
+const char *url_redirect_find(const struct url_redirect *r, int n, const char *host, const char *uri, char *out,
+                              size_t size)
+{
+    size_t hn = strcspn(host, ":");
+    if (host[hn] && strcmp(host + hn, ":80")) return NULL;
+    for (int i = 0; i < n; i++) {
+        size_t pn = strlen(r[i].path);
+        if (strlen(r[i].host) != hn || strncasecmp(r[i].host, host, hn) || strncmp(r[i].path, uri, pn)) continue;
+        int len = snprintf(out, size, "%s%s", r[i].to, uri + pn);
+        return len >= 0 && (size_t)len < size && url_chars(out, len) ? out : NULL;
+    }
+    return NULL;
 }

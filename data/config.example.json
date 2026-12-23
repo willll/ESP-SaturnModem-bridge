@@ -3,5 +3,6 @@
   "wifi_password": "",
   "hostname": "saturn-bridge",
   "web_user": "",
-  "web_password": ""
+  "web_password": "",
+  "dns_override": []
 }

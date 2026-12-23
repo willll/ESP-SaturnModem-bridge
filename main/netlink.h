@@ -22,6 +22,12 @@ bool match_parse(const char *json, uint8_t ip[4], uint16_t *port);
 bool json_get(const char *json, const char *key, char *out, size_t size);
 // Writes one `"key": "value"` line that json_get reads back; end is "," or "" for the last one.
 void json_put(FILE *f, const char *key, const char *value, const char *end);
+// The strings of a top-level array, `"key": ["a", "b"]`, into out[0], out[size], ... Returns how many: 0 if the
+// key is missing, -1 if its value isn't an array of strings, an item is longer than size - 1 or there are more
+// than max.
+int json_get_strings(const char *json, const char *key, char *out, size_t size, int max);
+// Writes n such strings as one `"key": ["a", "b"]` line that json_get_strings reads back.
+void json_put_strings(FILE *f, const char *key, const char *items, size_t size, int n, const char *end);
 // True for a DHCP hostname the router accepts: 1-32 letters, digits or '-', not starting or ending with '-'.
 bool hostname_ok(const char *s);
 // True if an HTTP Authorization header is "Basic <base64 of user:password>" with this user and password; an empty
@@ -33,10 +39,46 @@ bool url_decode(char *s);
 // Returns the reply length in out, 0 if q is not a single-question query.
 size_t dns_answer(const uint8_t *q, size_t n, const uint8_t ip[4], uint8_t *out, size_t cap);
 
+// Name asked by a single-question DNS query, as "www.sega.com"; false if malformed or longer than size - 1.
+bool dns_query_name(const uint8_t *q, size_t n, char *out, size_t size);
+struct dns_override {
+    char name[64];
+    uint8_t ip[4];
+};
+// Parses one entry of config.json's dns_override array, "name=a.b.c.d"; false if malformed.
+bool dns_override_parse(const char *s, struct dns_override *o);
+// A dns_override entry "http://host/path=http://elsewhere/page": the bridge answers the Saturn's request for
+// any URL starting with http://host/path with a redirect to the new URL plus the rest of the path.
+struct url_redirect {
+    char host[64];
+    char path[128];
+    char to[160];
+};
+// Parses one such entry; false if malformed (not http://, a port, spaces or control characters, too long).
+bool url_redirect_parse(const char *s, struct url_redirect *r);
+// The Location for a request (Host header, with or without ":80", and URI) from the first matching redirect;
+// NULL if none matches or out is too small.
+const char *url_redirect_find(const struct url_redirect *r, int n, const char *host, const char *uri, char *out,
+                              size_t size);
+
 #define NO_CARRIER "NO CARRIER"
 // Finds the modem's hang-up message in a byte stream: returns how many of its characters match so far, to pass in
 // with the next bytes. Stays at strlen(NO_CARRIER) once found.
 size_t no_carrier(size_t matched, const uint8_t *data, size_t n);
+
+// Recording of a call: records of time (us), direction (0 from the Saturn, 1 to it), length and bytes.
+// Appends one to buf and returns the new length, or used unchanged if it doesn't fit in cap.
+size_t cap_record(uint8_t *buf, size_t cap, size_t used, int64_t t, int dir, const uint8_t *data, size_t n);
+typedef void cap_put(void *ctx, const void *data, size_t n);
+// Writes a recording as a pcap file through put: an internet call as PPP frames with their direction
+// (LINKTYPE_PPP_WITH_DIR, decoded by Wireshark), a game call as the raw bytes after a direction byte
+// (LINKTYPE_USER0). False if out of memory.
+bool cap_pcap(const uint8_t *rec, size_t used, bool ppp, cap_put *put, void *ctx);
+
+// For the web page: a byte count in the largest unit it fills, with 3 digits ("512 B", "1.23 KB", "146 KB",
+// "1.00 MB"), and seconds in the two largest units ("42s", "5m 12s", "3h 05m", "2d 04h"). Return out.
+const char *fmt_size(char *out, size_t size, uint64_t bytes);
+const char *fmt_duration(char *out, size_t size, int64_t seconds);
 
 #define NL_PAYLOAD 128  // keeps a 5-chunk packet under netlink.py's 1024-byte recvfrom
 struct nl_tx {

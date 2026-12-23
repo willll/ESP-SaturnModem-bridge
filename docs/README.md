@@ -209,10 +209,16 @@ carries 48V plus a 90V ring signal.
   browser asks for a login: `web_user` and `web_password` from `data/config.json`. Left empty, any user name works
   and the password is the setup password. The login is sent unencrypted, so only use this page on a network you
   trust.
-- **What the page shows:** status (phone line, last number dialed, modem, Wi-Fi signal and the last connection
+- **What the page shows,** in four tabs (Call, Bridge, Log, Wi-Fi): status (phone line, last number dialed, modem, Wi-Fi signal and the last connection
   failure, IP address, memory, why the board last restarted, firmware build), the last 4 KB of the log with a
   download link, and a restart button. Status and log refresh every 2 s. The setup network's page shows the same,
   which helps when the bridge can't join your Wi-Fi.
+- **Calls on the page:** the call in progress or the last one: internet or game, how long, the modem's `CONNECT`
+  line, bytes from and to the Saturn, the Saturn's IP (internet calls, always 192.168.167.2) or the opponent's
+  address (game calls). **Hang up** ends the call. **Record a call** keeps the bytes of the call in progress, or
+  else the next one, up to 64 KB; **Download recording** gives a `.pcap` file for Wireshark. Internet calls open as
+  PPP, with LCP, IPCP and the Saturn's web traffic decoded. Game calls hold the raw modem bytes: the first byte of
+  each packet is 0 from the Saturn, 1 to it.
 - **Changing networks later:** while the bridge is running, hold the DevKit's **BOOT** button for 3 seconds, then let
   go. It restarts with the setup page open. Any call in progress is cut. If nothing is saved within 10 minutes, it
   restarts with the old settings.
@@ -221,6 +227,19 @@ carries 48V plus a 90V ring signal.
 - **Name on your network:** `hostname` in `data/config.json` (optional, 1–32 letters, digits or `-`) is the name
   the bridge gives your router, shown in its list of devices. Without it, the bridge shows up as `espressif`. The
   setup page keeps it when you change networks.
+- **DNS override:** `dns_override` in `data/config.json` (optional) sends names the Saturn looks up to addresses
+  you choose, during internet calls only: `"dns_override": ["www.sega.com=192.168.1.50"]`, one `"name=address"` per
+  entry, up to 8. Use it to point a game's old server at a new one, such as the NetLink lobby pages that
+  games like Daytona USA CCE NetLink Edition load from `www.sega.com`. With it set, the bridge is the Saturn's
+  DNS server: it answers those names itself, asks your router for the others, and logs each name the Saturn
+  looks up. The Bridge tab shows the setting. The setup page keeps it when you change networks.
+
+  An entry can also redirect URLs: `"http://www.sega.com/netlink/=http://192.168.1.50:8080/zone/"`. The bridge
+  then answers that host itself and replies to the Saturn's request with an HTTP redirect to the new URL, plus
+  the rest of the path: `/netlink/lobby/daytona/index.html` goes to `http://192.168.1.50:8080/zone/lobby/daytona/index.html`.
+  End the first URL with `/` to move a folder; without one, `http://host` moves the whole site. The first
+  matching entry wins. Other paths on that host get "not found". Only `http://`, since the Saturn has no HTTPS,
+  and a name entry for the same host takes precedence over its URL entries.
 
 ## Dialing from the Saturn
 

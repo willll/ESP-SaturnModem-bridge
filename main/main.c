@@ -55,6 +55,31 @@ static char line_state[64] = "starting", last_number[32];
 static int64_t line_since;
 static unsigned calls, wifi_drops;
 static int wifi_reason;
+// The call in progress or the last one: from the modem's CONNECT until the bridge hangs up.
+static volatile bool in_call, hangup_requested;
+static volatile uint32_t bytes_from_saturn, bytes_to_saturn;
+static int64_t call_start, call_end;
+static bool call_ppp;  // else a game call
+static char modem_line[64], link_text[64];  // the modem's last line; its CONNECT line
+static struct sockaddr_in opponent;  // game call, once found
+// Recording of a call's bytes, downloaded from the web page as a pcap file.
+#define REC_SIZE (64 * 1024)
+static uint8_t *rec;
+static size_t rec_used;
+static bool rec_ppp;
+static volatile bool recording;
+static SemaphoreHandle_t rec_lock;
+// Optional "dns_override" in config.json, ["name=a.b.c.d", "http://host/path=http://new/url", ...]: names the
+// bridge answers itself for the Saturn, e.g. to bring a game's old server back on your own one, and URLs it
+// redirects (it answers their host with its own address on the Saturn's link). The entries as written, kept
+// for page_save, and those that parse.
+#define DNS_OVERRIDES 8
+static char dns_items[DNS_OVERRIDES][256];
+static int n_items;
+static struct dns_override overrides[DNS_OVERRIDES];
+static int n_overrides;
+static struct url_redirect redirects[DNS_OVERRIDES];
+static int n_redirects;
 // The last LOG_SIZE bytes of the log, for the web page.
 #define LOG_SIZE 4096
 static char log_ring[LOG_SIZE];
@@ -97,49 +122,85 @@ static int log_vprintf(const char *fmt, va_list ap)
     return uart_vprintf(fmt, ap);
 }
 
-static void tx(const void *data, size_t len)
+// Counts, and records if asked, the bytes of a call: dir 0 from the Saturn, 1 to it.
+static void count(int dir, const uint8_t *data, size_t n)
 {
-    for (const uint8_t *p = data; len;) {
+    if (!in_call) return;
+    if (dir) bytes_to_saturn += n;
+    else bytes_from_saturn += n;
+    if (!recording) return;
+    xSemaphoreTake(rec_lock, portMAX_DELAY);
+    size_t used = cap_record(rec, REC_SIZE, rec_used, esp_timer_get_time(), dir, data, n);
+    if (used == rec_used) recording = false;
+    rec_used = used;
+    xSemaphoreGive(rec_lock);
+    if (!recording) ESP_LOGW(TAG, "Recording full, stopped");
+}
+
+// False if the modem didn't take the bytes within 1 s.
+static volatile bool modem_stopping;  // modem_shutdown() has the modem: tx() sends nothing more
+
+static bool tx(const void *data, size_t len)
+{
+    bool ok = !modem_stopping;
+    for (const uint8_t *p = data; len && ok;) {
         size_t n = len < 512 ? len : 512;  // out_buffer_size
-        cdc_acm_host_data_tx_blocking(modem, p, n, 1000);
+        count(1, p, n);
+        ok &= cdc_acm_host_data_tx_blocking(modem, p, n, 1000) == ESP_OK;
         p += n;
         len -= n;
     }
+    return ok;
 }
 
 static bool rx_cb(const uint8_t *data, size_t len, void *arg)
 {
+    count(0, data, len);
+    carrier_lost = no_carrier(carrier_lost, data, len);  // in PPP too: the Saturn's hang-up ends the call at once
     if (in_ppp) pppos_input_tcpip(ppp, (u8_t *)data, len);
-    else {
-        xStreamBufferSend(rx_buf, data, len, 0);
-        carrier_lost = no_carrier(carrier_lost, data, len);
-    }
+    else xStreamBufferSend(rx_buf, data, len, 0);
     return true;
 }
 
-// The modem reported the end of the call that the last ATA answered.
+// The modem reported the end of the call that the last ATA answered, or the web page asked to hang up.
 static bool hung_up(void)
 {
-    return carrier_lost == strlen(NO_CARRIER);
+    return carrier_lost == strlen(NO_CARRIER) || hangup_requested;
 }
 
 static void dev_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
 {
     if (event->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) {
         ESP_LOGE(TAG, "Modem unplugged, restarting");
+        modem_stopping = true;  // nothing to put to rest, and this is the USB driver's task: it must not wait on it
         esp_restart();
     }
+}
+
+// Runs in esp_restart() (Restart button, setup page, BOOT button): leaves the modem on-hook in command mode.
+// Cut off in the middle of the dial tone or a call, it can ignore commands, or refuse all USB data until it
+// is power-cycled. Resets the firmware can't see (flashing, a crash, a brownout) still leave it that way.
+static void modem_shutdown(void)
+{
+    if (!modem || modem_stopping) return;
+    modem_stopping = true;
+    cdc_acm_host_data_tx_blocking(modem, (const uint8_t *)"\x10\x03", 2, 200);  // DLE ETX: end the dial tone
+    cdc_acm_host_set_control_line_state(modem, false, true);                       // DTR off: end a call (&D2)
+    vTaskDelay(pdMS_TO_TICKS(300));
+    cdc_acm_host_set_control_line_state(modem, true, true);
+    cdc_acm_host_data_tx_blocking(modem, (const uint8_t *)"ATZ0\r", 5, 200);  // on-hook, data mode
+    vTaskDelay(pdMS_TO_TICKS(500));
 }
 
 // Reads lines until a final result: true on OK/CONNECT/VCON, false on ERROR/NO CARRIER/timeout.
 static bool wait_result(int ms, bool ignore_ok)
 {
-    char line[64], c;
+    char *line = modem_line, c;
     size_t n = 0;
     TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(ms), left;
     while ((int32_t)(left = end - xTaskGetTickCount()) > 0 && xStreamBufferReceive(rx_buf, &c, 1, left)) {
         if (c != '\r' && c != '\n') {
-            if (n < sizeof(line) - 1) line[n++] = c;
+            if (n < sizeof(modem_line) - 1) line[n++] = c;
             continue;
         }
         line[n] = 0;
@@ -157,8 +218,7 @@ static void send_cmd(const char *cmd)
     ESP_LOGI(TAG, "> %s", cmd);
     xStreamBufferReset(rx_buf);
     carrier_lost = 0;
-    tx(cmd, strlen(cmd));
-    tx("\r", 1);
+    if (!tx(cmd, strlen(cmd)) || !tx("\r", 1)) ESP_LOGW(TAG, "The modem isn't taking data over USB: power-cycle it");
 }
 
 static bool at(const char *cmd, int ms)
@@ -169,7 +229,18 @@ static bool at(const char *cmd, int ms)
 
 static void escape_and_hang_up(void)
 {
-    vTaskDelay(pdMS_TO_TICKS(1000));  // +++ needs a quiet second on both sides
+    if (in_call) {
+        in_call = false;  // +++ and ATH0 are not call data
+        call_end = esp_timer_get_time();
+        if (recording) ESP_LOGI(TAG, "Recording stopped, %u bytes", (unsigned)rec_used);
+        recording = false;
+    }
+    // Out of whatever state the modem is in: DLE ETX ends voice transmit (the dial tone, left playing if the
+    // bridge restarted), DTR off hangs up from data or voice mode (&D2), and +++ is the fallback.
+    tx("\x10\x03", 2);
+    cdc_acm_host_set_control_line_state(modem, false, true);
+    vTaskDelay(pdMS_TO_TICKS(1000));  // also the quiet second +++ needs
+    cdc_acm_host_set_control_line_state(modem, true, true);
     tx("+++", 3);
     vTaskDelay(pdMS_TO_TICKS(1000));
     at("ATH0", 3000);
@@ -238,11 +309,21 @@ static TickType_t wait_for_dial(struct dial *d)
     return last_digit;
 }
 
-static bool answer(void)
+static bool answer(bool ppp)
 {
     send_cmd("ATA");
     if (wait_result(60000, true)) {  // some modems say OK before CONNECT
         gpio_set_level(LED_LINE, 1);
+        strlcpy(link_text, modem_line, sizeof(link_text));
+        call_ppp = ppp;
+        memset(&opponent, 0, sizeof(opponent));
+        bytes_from_saturn = bytes_to_saturn = 0;
+        call_start = esp_timer_get_time();
+        hangup_requested = false;
+        xSemaphoreTake(rec_lock, portMAX_DELAY);
+        if (recording) rec_used = 0, rec_ppp = ppp;  // asked for before the call: record this one
+        xSemaphoreGive(rec_lock);
+        in_call = true;
         calls++;
         set_line("call answered");
         return true;
@@ -399,7 +480,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
     }
     close(s);
     ESP_LOGI(TAG, "%s", ok ? "Opponent found" : "No opponent");
-    if (ok) set_line("game call with %s", inet_ntoa(peer->sin_addr));
+    if (ok) opponent = *peer, set_line("game call with %s", inet_ntoa(peer->sin_addr));
     else set_line("game call, no opponent");
     return ok;
 }
@@ -454,7 +535,7 @@ static void serve_netlink(const struct dial *d)
 {
     struct sockaddr_in peer;
     // netlink.py modem settings: no auto-retrain, no compression, error correction fallback, DCD/DTR
-    if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer()) {
+    if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
         if (nl_handshake(d, &peer)) nl_exchange(d, &peer);
     }
     escape_and_hang_up();
@@ -462,18 +543,21 @@ static void serve_netlink(const struct dial *d)
 
 static void serve_ppp(void)
 {
-    if (!answer()) return;
+    if (!answer(true)) return;
     set_line("internet call, starting PPP");
     in_ppp = true;
     esp_netif_dns_info_t dns;
     esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+    ip4_addr_t bridge;  // dns_proxy_task, for the overridden names
+    IP4_ADDR(&bridge, 192, 168, 167, 1);
     LOCK_TCPIP_CORE();
-    ppp_set_ipcp_dnsaddr(ppp, 0, (const ip4_addr_t *)&dns.ip.u_addr.ip4);
+    ppp_set_ipcp_dnsaddr(ppp, 0, n_overrides ? &bridge : (const ip4_addr_t *)&dns.ip.u_addr.ip4);
     ppp_listen(ppp);
     UNLOCK_TCPIP_CORE();
-    // Ends on LCP terminate, LCP echo timeout (Saturn gone), or if PPP never comes up.
-    while (!xSemaphoreTake(ppp_done, pdMS_TO_TICKS(60000))) {
-        if (!ppp_up) {
+    // Ends on LCP terminate, the modem's NO CARRIER, LCP echo timeout, Hang up on the web page, or if PPP never
+    // comes up.
+    for (int s = 0; !xSemaphoreTake(ppp_done, pdMS_TO_TICKS(1000));) {
+        if (hung_up() || (!ppp_up && ++s % 60 == 0)) {
             LOCK_TCPIP_CORE();
             ppp_close(ppp, 1);
             UNLOCK_TCPIP_CORE();
@@ -564,17 +648,14 @@ static char web_user[33], web_pass[65];
 static bool load_config(wifi_config_t *w)
 {
     esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .max_files = 1, .format_if_mount_failed = true};
-    char json[512] = "", ssid[33], pass[65];
+    char json[3072] = "", ssid[33], pass[65];
     FILE *f = esp_vfs_spiffs_register(&fs) == ESP_OK ? fopen(CONFIG_FILE, "r") : NULL;
     if (!f) f = fopen(CONFIG_TMP, "r");  // power lost between page_save's remove and rename
     if (f) {
         json[fread(json, 1, sizeof(json) - 1, f)] = 0;
         fclose(f);
     }
-    if (!json_get(json, "wifi_ssid", ssid, sizeof(ssid)) || !ssid[0] || !json_get(json, "wifi_password", pass, sizeof(pass)))
-        return false;
-    memcpy(w->sta.ssid, ssid, strlen(ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
-    memcpy(w->sta.password, pass, strlen(pass));
+    // The optional settings first: they also apply, and page_save keeps them, with no Wi-Fi saved yet.
     if (json_get(json, "hostname", hostname, sizeof(hostname)) && hostname[0] && !hostname_ok(hostname)) {
         ESP_LOGW(TAG, "Ignoring hostname '%s': use 1-32 letters, digits or '-'", hostname);
         hostname[0] = 0;
@@ -585,37 +666,81 @@ static bool load_config(wifi_config_t *w)
         ESP_LOGW(TAG, "Ignoring web_user: it can't contain ':'");
         web_user[0] = 0;
     }
+    if ((n_items = json_get_strings(json, "dns_override", dns_items[0], sizeof(dns_items[0]), DNS_OVERRIDES)) < 0) {
+        ESP_LOGW(TAG, "Ignoring dns_override: use [\"name=a.b.c.d\", ...], up to %d", DNS_OVERRIDES);
+        n_items = 0;
+    }
+    for (int i = 0; i < n_items; i++) {
+        struct url_redirect *r = &redirects[n_redirects];
+        bool url = !strncmp(dns_items[i], "http://", 7);
+        if (url ? !url_redirect_parse(dns_items[i], r) : !dns_override_parse(dns_items[i], &overrides[n_overrides])) {
+            ESP_LOGW(TAG, "Ignoring dns_override entry '%s': use \"name=a.b.c.d\" or \"http://host/path=http://new/url\"",
+                     dns_items[i]);
+        } else if (!url) {
+            n_overrides++;
+        } else {
+            n_redirects++;
+            int j = 0;
+            while (j < n_overrides && strcasecmp(overrides[j].name, r->host)) j++;
+            if (j == n_overrides) {  // its host comes to the bridge: 192.168.167.1, see serve_ppp
+                strcpy(overrides[n_overrides].name, r->host);
+                memcpy(overrides[n_overrides++].ip, (uint8_t[]){192, 168, 167, 1}, 4);
+            }
+        }
+    }
+    if (!json_get(json, "wifi_ssid", ssid, sizeof(ssid)) || !ssid[0] || !json_get(json, "wifi_password", pass, sizeof(pass)))
+        return false;
+    memcpy(w->sta.ssid, ssid, strlen(ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
+    memcpy(w->sta.password, pass, strlen(pass));
     ESP_LOGI(TAG, "Wi-Fi network: %s", ssid);
     return true;
 }
 
-// Status, recent log and Wi-Fi form; the script refreshes status and log every 2 s.
+// Call, bridge status, recent log and Wi-Fi form, in tabs; the script refreshes status and log every 2 s.
 static esp_err_t page_get(httpd_req_t *req)
 {
     return httpd_resp_sendstr(req,
         "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>\n"
         "<meta name=viewport content='width=device-width,initial-scale=1'><title>Saturn modem bridge</title><style>\n"
-        "body{font-family:sans-serif;max-width:52em;margin:1em auto;padding:0 1em}h2{margin:1.2em 0 .4em}\n"
+        "body{font-family:sans-serif;max-width:52em;margin:1em auto;padding:0 1em}h1{margin:0 0 .5em}\n"
+        "[role=tablist]{display:flex;flex-wrap:wrap;border-bottom:2px solid #ccc;margin-bottom:1em}\n"
+        "[role=tab]{padding:.6em 1.1em;font-size:1em;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;background:none;cursor:pointer}\n"
+        "[role=tab][aria-selected=true]{border-color:#06c;color:#06c;font-weight:bold}\n"
         "table{border-collapse:collapse;width:100%}td{padding:.3em .5em;border-bottom:1px solid #ddd;vertical-align:top}\n"
         "td:first-child{color:#555;white-space:nowrap;width:1%}#up{color:#777;font-size:90%}td,pre{overflow-wrap:anywhere}\n"
         "input:not([type=checkbox]){width:100%;max-width:24em;padding:.4em;font-size:1em;box-sizing:border-box}\n"
         "pre{background:#111;color:#ddd;padding:.5em;height:24em;overflow:auto;font-size:12px;white-space:pre-wrap;margin:0 0 .5em}\n"
         "</style></head><body><h1>Saturn modem bridge</h1>\n"
-        "<h2>Status</h2><table id=st></table><p id=up>Loading...</p>\n"
-        "<h2>Log</h2><pre id=lg></pre><a href=/log download=saturn-bridge-log.txt>Download log</a> <button id=rs>Restart bridge</button>\n"
-        "<h2>Wi-Fi settings</h2><p>2.4 GHz networks only.</p><form method=post action=/save>\n"
+        "<div role=tablist aria-label=Sections><button role=tab aria-controls=call>Call</button><button role=tab aria-controls=bridge>Bridge</button>"
+        "<button role=tab aria-controls=log>Log</button><button role=tab aria-controls=wifi>Wi-Fi</button></div>\n"
+        "<section id=call role=tabpanel><table id=ct></table>\n"
+        "<p><button id=hu>Hang up</button> <button id=rc>Record a call</button> <a href=/recording.pcap>Download recording</a></p>\n"
+        "<p>Recording keeps the bytes of the call in progress, or else the next one, up to 64 KB, as a file for Wireshark. "
+        "It stops when that call ends, and the next recording replaces it.</p></section>\n"
+        "<section id=bridge role=tabpanel><table id=st></table><p><button id=rs>Restart bridge</button></p></section>\n"
+        "<section id=log role=tabpanel><pre id=lg></pre><a href=/log download=saturn-bridge-log.txt>Download log</a></section>\n"
+        "<section id=wifi role=tabpanel><p>2.4 GHz networks only.</p><form method=post action=/save>\n"
         "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
         "<p><label for=p>Password (leave blank if the network has none)</label><br><input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>\n"
         "<br><label><input type=checkbox onchange=\"p.type=checked?'text':'password'\"> Show password</label></p>\n"
-        "<p><button>Save and restart</button></p></form>\n"
+        "<p><button>Save and restart</button></p></form></section>\n"
+        "<p id=up aria-live=polite>Loading...</p>\n"
         "<script>\n"
+        "let tabs=[...document.querySelectorAll('[role=tab]')],ids=tabs.map(b=>b.getAttribute('aria-controls'));\n"
+        "function show(id){if(!ids.includes(id))id='call';for(let b of tabs){let t=b.getAttribute('aria-controls'),on=t==id;"
+        "b.setAttribute('aria-selected',on);document.getElementById(t).hidden=!on}if(id=='log')lg.scrollTop=lg.scrollHeight;history.replaceState(null,'','#'+id)}\n"
+        "for(let b of tabs)b.onclick=()=>show(b.getAttribute('aria-controls'));\n"
+        "show(location.hash.slice(1)||(location.hostname=='192.168.4.1'?'wifi':'call'));\n"
         "async function poll(){try{\n"
-        "let t=await(await fetch('/status',{cache:'no-store'})).text();st.textContent='';\n"
-        "for(let l of t.split('\\n'))if(l){let i=l.indexOf('\\t'),r=st.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
+        "let t=await(await fetch('/status',{cache:'no-store'})).text(),tb=ct;ct.textContent=st.textContent='';\n"
+        "for(let l of t.split('\\n')){if(!l){tb=st;continue}let i=l.indexOf('\\t'),r=tb.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
+        "rc.textContent=/^Recording\\ton/m.test(t)?'Stop recording':'Record a call';\n"
         "let end=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=await(await fetch('/log',{cache:'no-store'})).text();if(end)lg.scrollTop=lg.scrollHeight;\n"
         "up.textContent='Updated '+new Date().toLocaleTimeString()+', every 2 s'}\n"
         "catch(e){up.textContent='The bridge is not answering ('+new Date().toLocaleTimeString()+')'}setTimeout(poll,2000)}\n"
-        "rs.onclick=async()=>{if(!confirm('Restart the bridge? A call in progress is cut.'))return;up.textContent='Restarting...';await fetch('/restart',{method:'POST'}).catch(()=>{})};poll()\n"
+        "rs.onclick=async()=>{if(!confirm('Restart the bridge? A call in progress is cut.'))return;up.textContent='Restarting...';await fetch('/restart',{method:'POST'}).catch(()=>{})};\n"
+        "hu.onclick=async()=>{up.textContent=await(await fetch('/hangup',{method:'POST'})).text()};\n"
+        "rc.onclick=async()=>{rc.textContent=await(await fetch('/record',{method:'POST'})).text()};poll()\n"
         "</script></body></html>\n");
 }
 
@@ -654,16 +779,34 @@ static void row(char *out, size_t cap, size_t *n, const char *fmt, ...)
     if (r > 0) *n = *n + r < cap ? *n + r : cap - 1;
 }
 
-// One "label<TAB>value" line per row, for the page's table.
+// One "label<TAB>value" line per row, for the page's tables: the call rows, an empty line, the bridge rows.
 static esp_err_t status_get(httpd_req_t *req)
 {
-    char out[1200];
+    char out[1800], a[16], b[16];  // a and b: one formatted size or time each per row
     size_t n = 0;
     int64_t up = esp_timer_get_time() / 1000000, since = (esp_timer_get_time() - line_since) / 1000000;
-    row(out, sizeof(out), &n, "Uptime\t%lldh %02lldm %02llds\n", up / 3600, up / 60 % 60, up % 60);
-    row(out, sizeof(out), &n, "Phone line\t%s, for %llds\n", line_state, since);
+    row(out, sizeof(out), &n, "Phone line\t%s, for %s\n", line_state, fmt_duration(a, sizeof(a), since));
     row(out, sizeof(out), &n, "Last number dialed\t%s\n", last_number[0] ? last_number : "none yet");
     row(out, sizeof(out), &n, "Calls answered\t%u\n", calls);
+    if (calls) {
+        const char *now = in_call ? "This call" : "Last call";
+        int64_t len = ((in_call ? esp_timer_get_time() : call_end) - call_start) / 1000000;
+        row(out, sizeof(out), &n, "%s\t%s, %s, modem %s\n", now, call_ppp ? "internet" : "game",
+            fmt_duration(a, sizeof(a), len), link_text);
+        row(out, sizeof(out), &n, "Data, %s\t%s from the Saturn, %s to it\n", in_call ? "this call" : "last call",
+            fmt_size(a, sizeof(a), bytes_from_saturn), fmt_size(b, sizeof(b), bytes_to_saturn));
+        if (in_call && call_ppp && ppp_up)
+            row(out, sizeof(out), &n, "Saturn IP\t" IPSTR ", NAT to your network\n", IP2STR(netif_ip4_gw(&ppp_netif)));
+        const uint8_t *o = (const uint8_t *)&opponent.sin_addr.s_addr;
+        if (!call_ppp && opponent.sin_addr.s_addr)
+            row(out, sizeof(out), &n, "Opponent\t%u.%u.%u.%u, UDP port %u\n", o[0], o[1], o[2], o[3], ntohs(opponent.sin_port));
+    } else {
+        row(out, sizeof(out), &n, "Data\tno call answered since the bridge started\n");
+    }
+    row(out, sizeof(out), &n, "Recording\t%s, %s of %s\n", recording ? "on" : "off", fmt_size(a, sizeof(a), rec_used),
+        fmt_size(b, sizeof(b), REC_SIZE));
+    row(out, sizeof(out), &n, "\n");  // the call rows above, the bridge rows below
+    row(out, sizeof(out), &n, "Uptime\t%s\n", fmt_duration(a, sizeof(a), up));
     row(out, sizeof(out), &n, "Modem\t%s\n", modem ? "connected" : "not found: plug it into J1");
     wifi_ap_record_t ap;
     esp_netif_ip_info_t ip;
@@ -676,10 +819,16 @@ static esp_err_t status_get(httpd_req_t *req)
     if (wifi_drops)
         row(out, sizeof(out), &n, "Wi-Fi failures\t%u, last: reason %d, %s\n", wifi_drops, wifi_reason,
             wifi_reason_text(wifi_reason));
+    for (int i = 0; i < n_overrides; i++) {
+        const uint8_t *ip = overrides[i].ip;
+        row(out, sizeof(out), &n, "DNS override\t%s: %u.%u.%u.%u\n", overrides[i].name, ip[0], ip[1], ip[2], ip[3]);
+    }
+    for (int i = 0; i < n_redirects; i++)
+        row(out, sizeof(out), &n, "URL redirect\thttp://%s%s to %s\n", redirects[i].host, redirects[i].path, redirects[i].to);
     row(out, sizeof(out), &n, "Name on network\t%s\n", hostname[0] ? hostname : CONFIG_LWIP_LOCAL_HOSTNAME);
     row(out, sizeof(out), &n, "Setup network\t%s\n", portal ? "open: SaturnBridge-Setup" : "closed");
-    row(out, sizeof(out), &n, "Free memory\t%u KB, lowest %u KB\n", (unsigned)esp_get_free_heap_size() / 1024,
-        (unsigned)esp_get_minimum_free_heap_size() / 1024);
+    row(out, sizeof(out), &n, "Free memory\t%s, lowest %s\n", fmt_size(a, sizeof(a), esp_get_free_heap_size()),
+        fmt_size(b, sizeof(b), esp_get_minimum_free_heap_size()));
     row(out, sizeof(out), &n, "Last restart\t%s\n", reset_text(esp_reset_reason()));
     const esp_app_desc_t *app = esp_app_get_description();
     row(out, sizeof(out), &n, "Firmware\tbuilt %s %s, ESP-IDF %s\n", app->date, app->time, app->idf_ver);
@@ -723,6 +872,67 @@ static esp_err_t restart_post(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t hangup_post(httpd_req_t *req)
+{
+    if (!in_call) return httpd_resp_sendstr(req, "No call in progress");
+    ESP_LOGW(TAG, "Hang-up requested from the web page");
+    hangup_requested = true;
+    return httpd_resp_sendstr(req, "Hanging up");
+}
+
+// Starts recording the call in progress or the next one, or stops. Answers the button's new label.
+static esp_err_t record_post(httpd_req_t *req)
+{
+    if (!rec && !(rec = malloc(REC_SIZE)))
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not enough memory to record");
+    xSemaphoreTake(rec_lock, portMAX_DELAY);
+    if (!recording) rec_used = 0, rec_ppp = call_ppp;  // the next call sets rec_ppp again
+    recording = !recording;
+    xSemaphoreGive(rec_lock);
+    ESP_LOGI(TAG, "Recording %s", recording ? (in_call ? "this call" : "the next call") : "stopped");
+    return httpd_resp_sendstr(req, recording ? "Stop recording" : "Record a call");
+}
+
+struct part {
+    httpd_req_t *req;
+    size_t n;
+    char buf[1400];  // one TCP segment: many tiny chunks would be slow
+};
+
+static void send_part(void *ctx, const void *data, size_t n)
+{
+    struct part *o = ctx;
+    if (o->n + n > sizeof(o->buf)) {
+        httpd_resp_send_chunk(o->req, o->buf, o->n);
+        o->n = 0;
+    }
+    if (n > sizeof(o->buf)) {
+        httpd_resp_send_chunk(o->req, data, n);
+    } else {
+        memcpy(o->buf + o->n, data, n);
+        o->n += n;
+    }
+}
+
+static esp_err_t recording_get(httpd_req_t *req)
+{
+    xSemaphoreTake(rec_lock, portMAX_DELAY);
+    size_t used = rec_used;  // records below it stay as they are until the next recording starts
+    bool ppp = rec_ppp;
+    xSemaphoreGive(rec_lock);
+    struct part *o = malloc(sizeof(*o));
+    if (!o) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    o->req = req;
+    o->n = 0;
+    httpd_resp_set_type(req, "application/vnd.tcpdump.pcap");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=saturn-call.pcap");
+    // shortcut: no lock while sending; a recording started during the download garbles it, download again.
+    bool ok = cap_pcap(rec, used, ppp, send_part, o);
+    if (ok) httpd_resp_send_chunk(req, o->buf, o->n);
+    free(o);
+    return ok ? httpd_resp_send_chunk(req, NULL, 0) : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+}
+
 static esp_err_t page_save(httpd_req_t *req)
 {
     // Encoded form: up to 3 bytes per character for a 32-char name and 64-char password, plus keys.
@@ -748,7 +958,8 @@ static esp_err_t page_save(httpd_req_t *req)
     json_put(f, "wifi_password", pass, ",");
     json_put(f, "hostname", hostname, ",");  // keep what was set from a PC
     json_put(f, "web_user", web_user, ",");
-    json_put(f, "web_password", web_pass, "");
+    json_put(f, "web_password", web_pass, ",");
+    json_put_strings(f, "dns_override", dns_items[0], sizeof(dns_items[0]), n_items, "");
     fputs("}\n", f);
     bool ok = fclose(f) == 0;
     if (ok) {
@@ -790,11 +1001,44 @@ static bool allowed(httpd_req_t *req)
     return true;
 }
 
-static esp_err_t home_get(httpd_req_t *req) { return allowed(req) ? page_get(req) : ESP_OK; }
-static esp_err_t home_save(httpd_req_t *req) { return allowed(req) ? page_save(req) : ESP_OK; }
-static esp_err_t home_status(httpd_req_t *req) { return allowed(req) ? status_get(req) : ESP_OK; }
-static esp_err_t home_log(httpd_req_t *req) { return allowed(req) ? log_get(req) : ESP_OK; }
-static esp_err_t home_restart(httpd_req_t *req) { return allowed(req) ? restart_post(req) : ESP_OK; }
+// The page's handlers, served on the setup network and, behind the login, on the home network.
+static const httpd_uri_t pages[] = {
+    {.uri = "/", .method = HTTP_GET, .handler = page_get},
+    {.uri = "/save", .method = HTTP_POST, .handler = page_save},
+    {.uri = "/status", .method = HTTP_GET, .handler = status_get},
+    {.uri = "/log", .method = HTTP_GET, .handler = log_get},
+    {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
+    {.uri = "/hangup", .method = HTTP_POST, .handler = hangup_post},
+    {.uri = "/record", .method = HTTP_POST, .handler = record_post},
+    {.uri = "/recording.pcap", .method = HTTP_GET, .handler = recording_get},
+};
+#define PAGES (sizeof(pages) / sizeof(pages[0]))
+
+// Runs the page handler kept in user_ctx once the login is checked.
+// The Saturn asking for a URL dns_override redirects: answers with the new one. Needs no login.
+static bool saturn_redirect(httpd_req_t *req)
+{
+    char host[80], to[sizeof(redirects[0].to) + CONFIG_HTTPD_MAX_URI_LEN];
+    if (!n_redirects || httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
+        !url_redirect_find(redirects, n_redirects, host, req->uri, to, sizeof(to)))
+        return false;
+    ESP_LOGI(TAG, "Saturn sent from http://%s%s to %s", host, req->uri, to);
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", to);
+    httpd_resp_sendstr(req, "Moved");
+    return true;
+}
+
+static esp_err_t home_handler(httpd_req_t *req)
+{
+    if (saturn_redirect(req)) return ESP_OK;
+    return allowed(req) ? ((esp_err_t (*)(httpd_req_t *))req->user_ctx)(req) : ESP_OK;
+}
+
+static esp_err_t home_not_found(httpd_req_t *req, httpd_err_code_t err)
+{
+    return saturn_redirect(req) ? ESP_OK : httpd_resp_send_err(req, err, NULL);
+}
 
 // The Wi-Fi form on your home network too, at the bridge's own address, behind the setup password.
 static void start_home_page(void)
@@ -803,15 +1047,15 @@ static void start_home_page(void)
     cfg.max_open_sockets = 2;  // 4 sockets in all, leaving room for a game call
     cfg.lru_purge_enable = true;
     cfg.stack_size = 6144;  // status_get's buffer
+    cfg.max_uri_handlers = PAGES;
     if (httpd_start(&home, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Settings page failed to start");
         return;
     }
-    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = home_get});
-    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = home_save});
-    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/status", .method = HTTP_GET, .handler = home_status});
-    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/log", .method = HTTP_GET, .handler = home_log});
-    httpd_register_uri_handler(home, &(httpd_uri_t){.uri = "/restart", .method = HTTP_POST, .handler = home_restart});
+    for (size_t i = 0; i < PAGES; i++)
+        httpd_register_uri_handler(home, &(httpd_uri_t){.uri = pages[i].uri, .method = pages[i].method,
+                                                        .handler = home_handler, .user_ctx = (void *)pages[i].handler});
+    httpd_register_err_handler(home, HTTPD_404_NOT_FOUND, home_not_found);
     esp_netif_ip_info_t ip;
     esp_netif_get_ip_info(sta, &ip);
     if (web_pass[0])  // a password you chose may be reused elsewhere: keep it out of the log
@@ -849,6 +1093,44 @@ static void dns_task(void *arg)
     vTaskDelete(NULL);
 }
 
+// The Saturn's DNS server when config.json has dns_override: answers the listed names itself, forwards the
+// rest to your network's DNS server, and logs every name, which shows what a game looks for.
+static void dns_proxy_task(void *arg)
+{
+    static const uint8_t saturn[4] = {192, 168, 167, 2};
+    static uint8_t q[512], r[528];
+    struct sockaddr_in me = {.sin_family = AF_INET, .sin_port = htons(53)}, from;
+    struct timeval tv = {2, 0};
+    int s = socket(AF_INET, SOCK_DGRAM, 0), up = socket(AF_INET, SOCK_DGRAM, 0);
+    setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    while (bind(s, (struct sockaddr *)&me, sizeof(me))) vTaskDelay(pdMS_TO_TICKS(1000));  // dns_task may still hold it
+    for (;;) {
+        socklen_t from_len = sizeof(from);
+        int n = recvfrom(s, q, sizeof(q), 0, (struct sockaddr *)&from, &from_len);
+        if (n <= 0 || memcmp(&from.sin_addr.s_addr, saturn, 4)) continue;  // not a resolver for your network
+        char name[128];
+        const uint8_t *ip = NULL;
+        if (dns_query_name(q, n, name, sizeof(name))) {
+            for (int i = 0; i < n_overrides; i++)
+                if (!strcasecmp(name, overrides[i].name)) ip = overrides[i].ip;
+            if (ip) ESP_LOGI(TAG, "Saturn looks up %s: %u.%u.%u.%u from dns_override", name, ip[0], ip[1], ip[2], ip[3]);
+            else ESP_LOGI(TAG, "Saturn looks up %s", name);
+        }
+        int len = 0;
+        if (ip) {
+            len = dns_answer(q, n, ip, r, sizeof(r));
+        } else {
+            esp_netif_dns_info_t dns;
+            esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+            struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = dns.ip.u_addr.ip4.addr};
+            // shortcut: one query at a time, as the Saturn asks; a slow server's late reply is skipped by its id.
+            if (sendto(up, q, n, 0, (struct sockaddr *)&to, sizeof(to)) == n)
+                while ((len = recv(up, r, sizeof(r), 0)) > 0 && (len < 2 || memcmp(r, q, 2))) {}
+        }
+        if (len > 0) sendto(s, r, len, 0, (struct sockaddr *)&from, from_len);
+    }
+}
+
 // Random per-board password of the setup network, created on first use. Call with Wi-Fi started: the random
 // generator needs the radio.
 static void setup_password(char pass[11])
@@ -884,12 +1166,9 @@ static void start_setup_portal(void)
     cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 4;  // the server itself uses 3, dns_task 1
     cfg.lru_purge_enable = true;  // phones leave idle connections open
     cfg.stack_size = 6144;  // status_get's buffer
+    cfg.max_uri_handlers = PAGES;
     ESP_ERROR_CHECK(httpd_start(&portal, &cfg));
-    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/", .method = HTTP_GET, .handler = page_get});
-    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/save", .method = HTTP_POST, .handler = page_save});
-    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/status", .method = HTTP_GET, .handler = status_get});
-    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/log", .method = HTTP_GET, .handler = log_get});
-    httpd_register_uri_handler(portal, &(httpd_uri_t){.uri = "/restart", .method = HTTP_POST, .handler = restart_post});
+    for (size_t i = 0; i < PAGES; i++) httpd_register_uri_handler(portal, &pages[i]);
     httpd_register_err_handler(portal, HTTPD_404_NOT_FOUND, page_redirect);
     xTaskCreate(dns_task, "dns", 4096, NULL, 5, NULL);
     ESP_LOGW(TAG, "Wi-Fi setup: join the 'SaturnBridge-Setup' network, password %s, and open http://192.168.4.1", setup_pass);
@@ -911,6 +1190,7 @@ void app_main(void)
     rx_buf = xStreamBufferCreate(4096, 1);
     wifi_up = xSemaphoreCreateBinary();
     ppp_done = xSemaphoreCreateBinary();
+    rec_lock = xSemaphoreCreateMutex();
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {  // left by other firmware
@@ -941,6 +1221,7 @@ void app_main(void)
         esp_wifi_set_mode(WIFI_MODE_STA);
     }
     start_home_page();
+    if (n_overrides) xTaskCreate(dns_proxy_task, "dns_proxy", 4096, NULL, 5, NULL);
 
     // PPP server: ESP is 192.168.167.1, Saturn gets 192.168.167.2. No PAP/CHAP required.
     ip4_addr_t addr;
@@ -967,6 +1248,7 @@ void app_main(void)
     set_line("waiting for the modem");
     while (cdc_acm_host_open(CDC_HOST_ANY_VID, CDC_HOST_ANY_PID, 0, &dev_cfg, &modem) != ESP_OK) {}
     cdc_acm_host_set_control_line_state(modem, true, true);  // DTR on, or the modem hangs up / ignores us
+    ESP_ERROR_CHECK(esp_register_shutdown_handler(modem_shutdown));
 
     for (;;) {
         struct dial d;
