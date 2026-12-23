@@ -3,7 +3,7 @@
 <defs><pattern id="holes" width="25.4" height="25.4" patternUnits="userSpaceOnUse"><circle cx="12.7" cy="12.7" r="3" fill="#c9b27c"/></pattern></defs>
 <rect width="1080" height="940" fill="#fff"/>
 <text x="20" y="32" font-size="20" font-weight="bold">Saturn modem bridge: alternative layout, bare modem PCB (top view)</text>
-<text x="20" y="54" fill="#555" font-size="12">Wires run on the underside; wires ending on the modem are short flying leads to its pads. Dots are joints; the one crossing is not. About 90 × 72 mm.</text>
+<text x="20" y="54" fill="#555" font-size="12">Wires run on the underside; wires ending on the modem are short flying leads to its pads. Dots are joints; the one crossing is not. About 90 × 72 mm, not hole-exact: follow the wires.</text>
 <rect x="60" y="110" width="900" height="720" rx="8" fill="#e8d9a8" stroke="#a88f50" stroke-width="2"/>
 <rect x="60" y="110" width="900" height="720" rx="8" fill="url(#holes)"/>
 <rect x="16" y="170" width="40" height="40" rx="4" fill="#bdbdbd" stroke="#333" stroke-width="2" fill-opacity="1"/>
@@ -11,6 +11,7 @@
 <text x="36" y="195" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">COM</text>
 <text x="36" y="315" font-size="10" text-anchor="middle" font-weight="bold" fill="#111">USB</text>
 <text x="20" y="910" font-size="12" text-anchor="start" font-weight="normal" fill="#333">Charger (5V 2A) → J3. PC → U1 COM port, only for upload and console. Leave U1's native USB port empty: the modem uses the same pins.</text>
+<text x="20" y="928" font-size="12" text-anchor="start" font-weight="bold" fill="#b3261e">The +5V wire runs straight to J3's VBUS pin. R2 only branches off it to feed the red LED: never put R2 in the +5V line.</text>
 <rect x="40" y="140" width="630" height="230" rx="6" fill="#1a237e" stroke="#333" stroke-width="2" fill-opacity="0.18"/>
 <rect x="550" y="200" width="100" height="110" rx="4" fill="#b0bec5" stroke="#333" stroke-width="2" fill-opacity="0.5"/>
 <text x="600" y="260" font-size="11" text-anchor="middle" font-weight="normal" fill="#333">antenna</text>
@@ -93,8 +94,8 @@
 <text x="180" y="827" font-size="13" text-anchor="middle" font-weight="bold" fill="#b3261e">5V IN</text>
 <text x="250" y="855" font-size="13" text-anchor="start" font-weight="bold" fill="#111">J3 USB-A: 5V 2A charger</text>
 <text x="250" y="875" font-size="12" text-anchor="start" font-weight="normal" fill="#333">Power only: D- and D+ unconnected</text>
-<circle cx="300" cy="590" r="26" fill="#263238"/>
-<text x="300" y="640" font-size="12" text-anchor="middle" font-weight="bold" fill="#111">C1 1000µF</text>
+<circle cx="300" cy="590" r="26" fill="#263238"/><path d="M278.1 604 A26 26 0 0 0 321.9 604 Z" fill="#cfd8dc"/><text x="300" y="595" font-size="14" text-anchor="middle" font-weight="bold" fill="#fff">+</text>
+<text x="300" y="640" font-size="12" text-anchor="middle" font-weight="bold" fill="#111">C1 1000µF</text><text x="300" y="655" font-size="11" text-anchor="middle" fill="#333">stripe = − (GND)</text>
 <rect x="420" y="705" width="200" height="90" rx="4" fill="#1565c0" stroke="#333" stroke-width="2" fill-opacity="0.85"/>
 <circle cx="520" cy="727" r="9" fill="#fdd835"/>
 <text x="520" y="755" font-size="12" text-anchor="middle" font-weight="bold" fill="#fff">U3 step-up: set to 9V</text>
@@ -182,7 +183,7 @@
 <rect x="183" y="581" width="3" height="18" fill="#8d6e63"/>
 <rect x="194" y="581" width="3" height="18" fill="#8d6e63"/>
 <path d="M244.5 599.8 A14 14 0 1 1 244.5 580.2 Z" fill="#e53935" stroke="#333" stroke-width="2"/>
-<text x="229.5" y="573.0" font-size="14" text-anchor="middle" font-weight="bold" fill="#111">+</text>
+<text x="231" y="595" font-size="13" text-anchor="middle" font-weight="bold" fill="#fff">+</text>
 <text x="774" y="274" font-size="11" text-anchor="start" font-weight="bold" fill="#111">R3</text>
 <text x="778" y="310" font-size="11" text-anchor="start" font-weight="bold" fill="#111">D3</text>
 <text x="778" y="324" font-size="11" text-anchor="start" font-weight="normal" fill="#111">Wi-Fi</text>
