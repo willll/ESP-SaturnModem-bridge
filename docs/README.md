@@ -18,6 +18,14 @@ A suggested placement on an 88 × 48 mm perfboard, seen from the top, with wires
 the underside, including under the socketed DevKit. The DevKit's USB ports sit over the left edge, J1 over the
 bottom edge with J3 to its right, and J2 near the right edge.
 
+A built bridge, with the inducer inside the modem (see [that alternative](#alternative-inducer-inside-the-modem-case),
+so no U3, R1, C2 or J2 here): the DevKit (an ESP32-S3-N16R8) in its sockets, J1 and J3 on USB-A breakouts, D2-D4
+(red, yellow, green) below them, and C1, D1 and the LED resistors.
+
+| Assembled | Without the DevKit | Underside |
+|:-:|:-:|:-:|
+| ![The bridge board with the DevKit plugged in](photo-assembled.jpg) | ![The bridge board without the DevKit: USB-A breakouts, LEDs, C1, resistors and D1](photo-top.jpg) | ![The wiring on the underside of the bridge board](photo-bottom.jpg) |
+
 Bridge board connections (wire from this list; the diagrams illustrate it):
 
 | Net | Connects |
