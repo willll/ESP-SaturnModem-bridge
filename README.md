@@ -83,7 +83,8 @@ This builds if needed, flashes, then opens the console (Ctrl+C closes it). Add `
 wrong port. On Windows, run `pio run -t upload -t monitor` instead. On Linux, "permission denied" on the port usually
 means your user must join the `dialout` group, then log in again.
 
-To update later, `git pull` and run the same command. Your settings stay on the board.
+To update later, `git pull`, delete `sdkconfig.esp32s3` (PlatformIO's copy of the build settings, which would hide
+changed ones) and run the same command. Your settings stay on the board.
 
 ### 5. Configure
 

@@ -73,6 +73,13 @@ int main(void)
     for (int i = 0; i < 7; i++) n = nl_pack(&t, (const uint8_t *)"FGHIJKL" + i, 1, pkt);
     assert(nl_unpack(pkt, n, &next, out) == 1 && out[0] == 'L' && next == 11);
 
+    // A forged packet far ahead doesn't silence the real opponent, whose repeats are still dropped.
+    next = 1000;
+    assert(nl_unpack((const uint8_t *)"X<dataSplit>999999999", 21, &next, out) == 1);
+    assert(nl_unpack((const uint8_t *)"Y<dataSplit>1000", 16, &next, out) == 1 && out[0] == 'Y' && next == 1001);
+    assert(nl_unpack((const uint8_t *)"Y<dataSplit>1000", 16, &next, out) == 0);
+    assert(nl_unpack((const uint8_t *)"X<dataSplit>9999999999", 22, &next, out) == 0 && next == 1001);  // overlong number
+
     // History is capped at 5 and a full packet fits netlink.py's 1024-byte receive.
     memset(big, 'x', sizeof(big));
     for (int i = 0; i < 10; i++) n = nl_pack(&t, big, sizeof(big), pkt);

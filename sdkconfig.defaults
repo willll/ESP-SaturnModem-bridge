@@ -13,3 +13,5 @@ CONFIG_LWIP_PPP_SERVER_SUPPORT=y
 CONFIG_LWIP_ENABLE_LCP_ECHO=y
 CONFIG_LWIP_IP_FORWARD=y
 CONFIG_LWIP_IPV4_NAPT=y
+# Restart on a stack overflow instead of running on: the bridge parses data from the internet
+CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y

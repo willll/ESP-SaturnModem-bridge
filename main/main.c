@@ -457,7 +457,7 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
             socklen_t len = sizeof(*peer);
             int c = accept(s, (struct sockaddr *)peer, &len);
             if (c >= 0) {  // direct call
-                tv.tv_sec = 10;
+                tv.tv_sec = 2;  // a silent stranger keeps the real opponent waiting no longer than this
                 setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
                 ok = recv(c, buf, sizeof(buf), 0) == 7 && !memcmp(buf, "readyip", 7) && send(c, "g2gip", 5, 0) == 5;
                 peer->sin_port = htons(20002);
@@ -583,7 +583,9 @@ static void nl_exchange(int s, const struct sockaddr_in *peer)
         int len;
         struct sockaddr_in from;
         socklen_t from_len = sizeof(from);
-        while ((len = recvfrom(s, pkt, sizeof(pkt), MSG_DONTWAIT, (struct sockaddr *)&from, &from_len)) > 0) {
+        // At most 8 packets per pass, more than lwIP queues: a flood can't hold up the Saturn's data or a hang-up.
+        for (int i = 0; i < 8 && !hung_up() &&
+             (len = recvfrom(s, pkt, sizeof(pkt), MSG_DONTWAIT, (struct sockaddr *)&from, &from_len)) > 0; i++) {
             if (from.sin_addr.s_addr != peer->sin_addr.s_addr) continue;  // not the port: a NAT may change it
             last_heard = xTaskGetTickCount();
             if (len == 10 && !memcmp(pkt, "PING_SHIRO", 10)) sendto(s, "PONG_SHIRO", 10, 0, to, sizeof(*peer));
@@ -608,6 +610,9 @@ static void serve_netlink(const struct dial *d)
 {
     struct sockaddr_in peer;
     // netlink.py modem settings: no auto-retrain, no compression, error correction fallback, DCD/DTR
+    // S2 over 127 turns the +++ escape off, or the opponent could send +++ and then commands to our modem. Hanging up
+    // uses DTR (&D2). modem_reset's &F0 puts S2 back after the call.
+    if (!at("ATS2=128", 3000)) ESP_LOGW(TAG, "The modem keeps its +++ escape: an opponent could send it commands");
     if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
         if (d->mode == DIAL_RELAY) {
             int s = game_socket(0);
@@ -1252,7 +1257,8 @@ static void dns_proxy_task(void *arg)
             esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
             struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = dns.ip.u_addr.ip4.addr};
             // shortcut: one query at a time, as the Saturn asks; a slow server's late reply is skipped by its id.
-            if (sendto(up, q, n, 0, (struct sockaddr *)&to, sizeof(to)) == n)
+            // Connected, so only that server's replies come in.
+            if (!connect(up, (struct sockaddr *)&to, sizeof(to)) && send(up, q, n, 0) == n)
                 while ((len = recv(up, r, sizeof(r), 0)) > 0 && (len < 2 || memcmp(r, q, 2))) {}
         }
         if (len > 0) sendto(s, r, len, 0, (struct sockaddr *)&from, from_len);

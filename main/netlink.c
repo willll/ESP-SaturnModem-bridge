@@ -10,6 +10,7 @@
 
 #define DATA_SPLIT "<dataSplit>"
 #define PACKET_SPLIT "<packetSplit>"
+#define NL_LATE 256  // chunks: a packet this far behind isn't a repeat, each chunk is resent in the next 4 packets
 
 // "192168001020" -> 192.168.1.20, the format the match server uses.
 static bool ip12_parse(const char *s, uint8_t ip[4])
@@ -105,8 +106,8 @@ size_t nl_unpack(const uint8_t *pkt, size_t len, long *next_seq, uint8_t *out)
         const uint8_t *d = memmem(s, e - s, DATA_SPLIT, strlen(DATA_SPLIT));
         if (d && d + strlen(DATA_SPLIT) < e) {
             long v = 0;
-            const uint8_t *q = d + strlen(DATA_SPLIT);
-            for (; q < e && isdigit(*q); q++) v = v * 10 + (*q - '0');
+            const uint8_t *q = d + strlen(DATA_SPLIT), *max = q + 9;  // 9 digits always fit a long; more is refused
+            for (; q < e && q < max && isdigit(*q); q++) v = v * 10 + (*q - '0');
             if (q == e) {
                 p[count] = s;
                 pl[count] = d - s;
@@ -120,7 +121,8 @@ size_t nl_unpack(const uint8_t *pkt, size_t len, long *next_seq, uint8_t *out)
         int i = 0;
         while (i < count && seq[i] != *next_seq) i++;
         if (i == count) i = 0;
-        if (seq[i] < *next_seq) break;
+        // Just behind: a repeat. Far behind: a forged packet made us jump ahead, so follow the real ones again.
+        if (seq[i] < *next_seq && *next_seq - seq[i] <= NL_LATE) break;
         *next_seq = seq[i] + 1;
         memcpy(out + o, p[i], pl[i]);
         o += pl[i];
