@@ -231,7 +231,7 @@ carries 48V plus a 90V ring signal.
   trust.
 - **What the page shows,** in four tabs (Call, Bridge, Log, Wi-Fi): status (phone line, last number dialed, modem, Wi-Fi signal and the last connection
   failure, IP address, memory, why the board last restarted, firmware build), the last 4 KB of the log with a
-  download link, and a restart button. Status and log refresh every 2 s. The setup network's page shows the same,
+  download link and a **Clear log** button, and a restart button. Status and log refresh every 2 s. The setup network's page shows the same,
   which helps when the bridge can't join your Wi-Fi.
 - **Calls on the page:** the call in progress or the last one: internet or game, how long, the modem's `CONNECT`
   line, bytes from and to the Saturn, the Saturn's IP (internet calls, always 192.168.167.2) or the opponent's
@@ -261,11 +261,13 @@ carries 48V plus a 90V ring signal.
   End the first URL with `/` to move a folder; without one, `http://host` moves the whole site. The first
   matching entry wins. Other paths on that host get "not found". Only `http://`, since the Saturn has no HTTPS,
   and a name entry for the same host takes precedence over its URL entries.
-- **NetLink Zone:** `"netlink_zone": "http://192.168.1.50:8080"` in `data/config.json` (optional) names a
+- **NetLink Zone:** the Bridge tab's **NetLink Zone server** field (optional), or
+  `"netlink_zone": "http://192.168.1.50:8080"` in `data/config.json`, names a
   [netlink-zone](https://github.com/willll/netlink-zone) server. The bridge then sends `www.sega.com` there
   itself (unless a `dns_override` entry already names that host), so the games' lobby pages need no other
   setting, and asks it about every number the Saturn dials: see [NetLink Zone games](#dialing-from-the-saturn).
-  The Bridge tab shows the setting.
+  Enter an IP address or a URL, with the port if it isn't 80 (`192.168.1.50:8080`), and press **Save and
+  restart**, which cuts any call in progress. Leave it blank for no zone. Only `http://`, not `https://`.
 
 ## Dialing from the Saturn
 

@@ -19,6 +19,9 @@ struct dial dial_parse(const char *number);
 bool relay_parse(const char *body, struct dial *d);
 // The host of "http://host[:port][/...]" into out; false if it doesn't fit or there is none.
 bool url_host(const char *url, char *out, size_t size);
+// The netlink_zone setting, "host[:port][/path]" with or without "http://" in front, as "http://..." without a "/"
+// at the end into out. Empty stays empty: no zone. False if malformed or longer than size - 1.
+bool zone_url_parse(const char *s, char *out, size_t size);
 
 // Public address from a STUN Binding response to our request with transaction id txid.
 bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4], uint16_t *port);

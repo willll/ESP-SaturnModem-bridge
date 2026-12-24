@@ -74,7 +74,7 @@ static SemaphoreHandle_t rec_lock;
 // Optional "dns_override" in config.json, ["name=a.b.c.d", "http://host/path=http://new/url", ...]: names the
 // bridge answers itself for the Saturn, e.g. to bring a game's old server back on your own one, and URLs it
 // redirects (it answers their host with its own address on the Saturn's link). The entries as written, kept
-// for page_save, and those that parse.
+// for save_config, and those that parse.
 #define DNS_OVERRIDES 8
 static char dns_items[DNS_OVERRIDES][256];
 static int n_items;
@@ -85,7 +85,7 @@ static int n_redirects;
 // The last LOG_SIZE bytes of the log, for the web page.
 #define LOG_SIZE 4096
 static char log_ring[LOG_SIZE];
-static size_t log_pos;  // bytes logged since boot
+static size_t log_pos;  // bytes logged since boot or the last clear
 static portMUX_TYPE log_mux = portMUX_INITIALIZER_UNLOCKED;
 static vprintf_like_t uart_vprintf;
 #define SETUP_MAGIC 0x53455455
@@ -753,31 +753,26 @@ static void usb_lib_task(void *arg)
 static char hostname[33];  // optional "hostname" in config.json; empty keeps ESP-IDF's default
 // Optional login of the home network page; an empty password means the setup password, an empty user any user.
 static char web_user[33], web_pass[65];
+static char wifi_ssid[33], wifi_pass[65];  // as saved, for save_config
 
 static bool load_config(wifi_config_t *w)
 {
     esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .max_files = 1, .format_if_mount_failed = true};
-    char json[3072] = "", ssid[33], pass[65];
+    char json[3072] = "", zone[160];
     FILE *f = esp_vfs_spiffs_register(&fs) == ESP_OK ? fopen(CONFIG_FILE, "r") : NULL;
-    if (!f) f = fopen(CONFIG_TMP, "r");  // power lost between page_save's remove and rename
+    if (!f) f = fopen(CONFIG_TMP, "r");  // power lost between save_config's remove and rename
     if (f) {
         json[fread(json, 1, sizeof(json) - 1, f)] = 0;
         fclose(f);
     }
-    // The optional settings first: they also apply, and page_save keeps them, with no Wi-Fi saved yet.
+    // The optional settings first: they also apply, and save_config keeps them, with no Wi-Fi saved yet.
     if (json_get(json, "hostname", hostname, sizeof(hostname)) && hostname[0] && !hostname_ok(hostname)) {
         ESP_LOGW(TAG, "Ignoring hostname '%s': use 1-32 letters, digits or '-'", hostname);
         hostname[0] = 0;
     }
     json_get(json, "web_user", web_user, sizeof(web_user));
-    if (json_get(json, "netlink_zone", zone_url, sizeof(zone_url)) && zone_url[0]) {
-        size_t n = strlen(zone_url);
-        if (zone_url[n - 1] == '/') zone_url[n - 1] = 0;
-        if (strncmp(zone_url, "http://", 7) || strpbrk(zone_url, " \"<>")) {
-            ESP_LOGW(TAG, "Ignoring netlink_zone '%s': use http://host[:port]", zone_url);
-            zone_url[0] = 0;
-        }
-    }
+    if (json_get(json, "netlink_zone", zone, sizeof(zone)) && !zone_url_parse(zone, zone_url, sizeof(zone_url)))
+        ESP_LOGW(TAG, "Ignoring netlink_zone '%s': use http://host[:port]", zone);
     json_get(json, "web_password", web_pass, sizeof(web_pass));
     if (strchr(web_user, ':')) {  // Basic auth can't carry it
         ESP_LOGW(TAG, "Ignoring web_user: it can't contain ':'");
@@ -819,11 +814,12 @@ static bool load_config(wifi_config_t *w)
             ESP_LOGW(TAG, "netlink_zone: no room to send www.sega.com there");
         }
     }
-    if (!json_get(json, "wifi_ssid", ssid, sizeof(ssid)) || !ssid[0] || !json_get(json, "wifi_password", pass, sizeof(pass)))
+    if (!json_get(json, "wifi_ssid", wifi_ssid, sizeof(wifi_ssid)) || !wifi_ssid[0] ||
+        !json_get(json, "wifi_password", wifi_pass, sizeof(wifi_pass)))
         return false;
-    memcpy(w->sta.ssid, ssid, strlen(ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
-    memcpy(w->sta.password, pass, strlen(pass));
-    ESP_LOGI(TAG, "Wi-Fi network: %s", ssid);
+    memcpy(w->sta.ssid, wifi_ssid, strlen(wifi_ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
+    memcpy(w->sta.password, wifi_pass, strlen(wifi_pass));
+    ESP_LOGI(TAG, "Wi-Fi network: %s", wifi_ssid);
     return true;
 }
 
@@ -848,8 +844,11 @@ static esp_err_t page_get(httpd_req_t *req)
         "<p><button id=hu>Hang up</button> <button id=rc>Record a call</button> <a href=/recording.pcap>Download recording</a></p>\n"
         "<p>Recording keeps the bytes of the call in progress, or else the next one, up to 64 KB, as a file for Wireshark. "
         "It stops when that call ends, and the next recording replaces it.</p></section>\n"
-        "<section id=bridge role=tabpanel><table id=st></table><p><button id=rs>Restart bridge</button></p></section>\n"
-        "<section id=log role=tabpanel><pre id=lg></pre><a href=/log download=saturn-bridge-log.txt>Download log</a></section>\n"
+        "<section id=bridge role=tabpanel><table id=st></table>\n"
+        "<form method=post action=/zone><p><label for=z>NetLink Zone server, as an IP address or URL (leave blank for none)</label><br>"
+        "<input id=z name=zone maxlength=120 placeholder='http://192.168.1.50:8080' autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
+        "<p><button id=zs disabled>Save and restart</button></p></form><p><button id=rs>Restart bridge</button></p></section>\n"
+        "<section id=log role=tabpanel><pre id=lg></pre><button id=lc>Clear log</button> <a href=/log download=saturn-bridge-log.txt>Download log</a></section>\n"
         "<section id=wifi role=tabpanel><p>2.4 GHz networks only.</p><form method=post action=/save>\n"
         "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
         "<p><label for=p>Password (leave blank if the network has none)</label><br><input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>\n"
@@ -865,12 +864,14 @@ static esp_err_t page_get(httpd_req_t *req)
         "async function poll(){try{\n"
         "let t=await(await fetch('/status',{cache:'no-store'})).text(),tb=ct;ct.textContent=st.textContent='';\n"
         "for(let l of t.split('\\n')){if(!l){tb=st;continue}let i=l.indexOf('\\t'),r=tb.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
+        "if(zs.disabled){z.value=(/^NetLink Zone\\t(\\S+)/m.exec(t)||['',''])[1];zs.disabled=false}\n"
         "rc.textContent=/^Recording\\ton/m.test(t)?'Stop recording':'Record a call';\n"
         "let end=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=await(await fetch('/log',{cache:'no-store'})).text();if(end)lg.scrollTop=lg.scrollHeight;\n"
         "up.textContent='Updated '+new Date().toLocaleTimeString()+', every 2 s'}\n"
         "catch(e){up.textContent='The bridge is not answering ('+new Date().toLocaleTimeString()+')'}setTimeout(poll,2000)}\n"
         "rs.onclick=async()=>{if(!confirm('Restart the bridge? A call in progress is cut.'))return;up.textContent='Restarting...';await fetch('/restart',{method:'POST'}).catch(()=>{})};\n"
         "hu.onclick=async()=>{up.textContent=await(await fetch('/hangup',{method:'POST'})).text()};\n"
+        "lc.onclick=async()=>{if((await fetch('/clear',{method:'POST'})).ok)lg.textContent=''};\n"
         "rc.onclick=async()=>{rc.textContent=await(await fetch('/record',{method:'POST'})).text()};poll()\n"
         "</script></body></html>\n");
 }
@@ -995,6 +996,15 @@ static esp_err_t log_get(httpd_req_t *req)
     return err;
 }
 
+// Empties the page's copy of the log; the serial console isn't affected.
+static esp_err_t clear_post(httpd_req_t *req)
+{
+    taskENTER_CRITICAL(&log_mux);
+    log_pos = 0;
+    taskEXIT_CRITICAL(&log_mux);
+    return httpd_resp_sendstr(req, "Log cleared");
+}
+
 static esp_err_t restart_post(httpd_req_t *req)
 {
     ESP_LOGW(TAG, "Restart requested from the web page");
@@ -1065,15 +1075,49 @@ static esp_err_t recording_get(httpd_req_t *req)
     return ok ? httpd_resp_send_chunk(req, NULL, 0) : httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
 }
 
+// Reads an HTML form's body; false once it answered with an error.
+static bool read_form(httpd_req_t *req, char *body, size_t size)
+{
+    size_t n = 0;
+    int r;
+    if (req->content_len >= size) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Form too large");
+        return false;
+    }
+    while (n < req->content_len && (r = httpd_req_recv(req, body + n, req->content_len - n)) > 0) n += r;
+    if (n < req->content_len) {
+        httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "Form incomplete, nothing saved. Try again.");
+        return false;
+    }
+    body[n] = 0;
+    return true;
+}
+
+// Writes config.json with these settings, and the others as they are.
+static bool save_config(const char *ssid, const char *pass, const char *zone)
+{
+    // SPIFFS can't rename over a file: write a copy, then swap, so a failed write keeps the old settings.
+    FILE *f = fopen(CONFIG_TMP, "w");
+    if (!f) return false;
+    fputs("{\n", f);
+    json_put(f, "wifi_ssid", ssid, ",");
+    json_put(f, "wifi_password", pass, ",");
+    json_put(f, "hostname", hostname, ",");
+    json_put(f, "web_user", web_user, ",");
+    json_put(f, "web_password", web_pass, ",");
+    json_put(f, "netlink_zone", zone, ",");
+    json_put_strings(f, "dns_override", dns_items[0], sizeof(dns_items[0]), n_items, "");
+    fputs("}\n", f);
+    if (fclose(f)) return false;
+    remove(CONFIG_FILE);  // may not exist yet
+    return rename(CONFIG_TMP, CONFIG_FILE) == 0;
+}
+
 static esp_err_t page_save(httpd_req_t *req)
 {
     // Encoded form: up to 3 bytes per character for a 32-char name and 64-char password, plus keys.
     char body[512], ssid[3 * 32 + 1], pass[3 * 64 + 1];
-    int n = 0, r;
-    if (req->content_len >= sizeof(body)) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Form too large");
-    while (n < req->content_len && (r = httpd_req_recv(req, body + n, req->content_len - n)) > 0) n += r;
-    if (n < req->content_len) return httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "Form incomplete, nothing saved. Try again.");
-    body[n] = 0;
+    if (!read_form(req, body, sizeof(body))) return ESP_OK;
     esp_err_t pass_err = httpd_query_key_value(body, "password", pass, sizeof(pass));  // truncated = too long
     if (pass_err == ESP_ERR_NOT_FOUND) pass[0] = 0;
     bool valid = httpd_query_key_value(body, "ssid", ssid, sizeof(ssid)) == ESP_OK && url_decode(ssid) && ssid[0] &&
@@ -1082,30 +1126,35 @@ static esp_err_t page_save(httpd_req_t *req)
     if (!valid)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "Network name must be 1-32 characters, password empty or 8-64 characters");
-    // SPIFFS can't rename over a file: write a copy, then swap, so a failed write keeps the old settings.
-    FILE *f = fopen(CONFIG_TMP, "w");
-    if (!f) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
-    fputs("{\n", f);
-    json_put(f, "wifi_ssid", ssid, ",");
-    json_put(f, "wifi_password", pass, ",");
-    json_put(f, "hostname", hostname, ",");  // keep what was set from a PC
-    json_put(f, "web_user", web_user, ",");
-    json_put(f, "web_password", web_pass, ",");
-    json_put(f, "netlink_zone", zone_url, ",");
-    json_put_strings(f, "dns_override", dns_items[0], sizeof(dns_items[0]), n_items, "");
-    fputs("}\n", f);
-    bool ok = fclose(f) == 0;
-    if (ok) {
-        remove(CONFIG_FILE);  // may not exist yet
-        ok = rename(CONFIG_TMP, CONFIG_FILE) == 0;
-    }
-    if (!ok) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
+    if (!save_config(ssid, pass, zone_url))
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "Setup page saved Wi-Fi network %s, restarting", ssid);
     httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
                             "<meta name=viewport content='width=device-width,initial-scale=1'>"
                             "<p>Saved. The bridge restarts and joins your network.</p><p>If the SaturnBridge-Setup network "
                             "comes back after about a minute, the name or password was wrong, or the network is out of "
                             "reach. Join it and try again.</p></html>");
+    vTaskDelay(pdMS_TO_TICKS(1000));  // let the response reach the browser
+    esp_restart();
+    return ESP_OK;
+}
+
+// The NetLink Zone form. A restart applies it: load_config also sends www.sega.com to the zone.
+static esp_err_t zone_save(httpd_req_t *req)
+{
+    char body[512], form[3 * 127 + 1], zone[sizeof(zone_url)];
+    if (!read_form(req, body, sizeof(body))) return ESP_OK;
+    if (httpd_query_key_value(body, "zone", form, sizeof(form)) != ESP_OK || !url_decode(form) ||
+        !zone_url_parse(form, zone, sizeof(zone)))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "Use an IP address or a http:// URL, such as 192.168.1.50:8080 (no https)");
+    if (!save_config(wifi_ssid, wifi_pass, zone))
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
+    ESP_LOGI(TAG, "NetLink Zone set to '%s' from the web page, restarting", zone);
+    httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
+                            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+                            "<p>Saved. The bridge restarts, which takes a few seconds.</p>"
+                            "<p><a href='/#bridge'>Back to the bridge</a></p></html>");
     vTaskDelay(pdMS_TO_TICKS(1000));  // let the response reach the browser
     esp_restart();
     return ESP_OK;
@@ -1138,8 +1187,10 @@ static bool allowed(httpd_req_t *req)
 static const httpd_uri_t pages[] = {
     {.uri = "/", .method = HTTP_GET, .handler = page_get},
     {.uri = "/save", .method = HTTP_POST, .handler = page_save},
+    {.uri = "/zone", .method = HTTP_POST, .handler = zone_save},
     {.uri = "/status", .method = HTTP_GET, .handler = status_get},
     {.uri = "/log", .method = HTTP_GET, .handler = log_get},
+    {.uri = "/clear", .method = HTTP_POST, .handler = clear_post},
     {.uri = "/restart", .method = HTTP_POST, .handler = restart_post},
     {.uri = "/hangup", .method = HTTP_POST, .handler = hangup_post},
     {.uri = "/record", .method = HTTP_POST, .handler = record_post},

@@ -53,6 +53,16 @@ int main(void)
         assert(url_host("http://zone.example/x", host, sizeof(host)) && !strcmp(host, "zone.example"));
         assert(!url_host("https://a", host, sizeof(host)) && !url_host("http://:80", host, sizeof(host)));
         assert(!url_host("http://a-very-long-host-name.example", host, sizeof(host)));
+        char z[40];
+        assert(zone_url_parse("192.168.1.50", z, sizeof(z)) && !strcmp(z, "http://192.168.1.50"));
+        assert(zone_url_parse("HTTP://zone.example:8080/", z, sizeof(z)) && !strcmp(z, "http://zone.example:8080"));
+        assert(zone_url_parse("zone.example/a/b", z, sizeof(z)) && !strcmp(z, "http://zone.example/a/b"));
+        assert(zone_url_parse("", z, sizeof(z)) && !z[0]);
+        const char *bad[] = {"https://a", "http://", "/", ":80", "a:", "a:0", "a:65536", "a:80x", "a b", "a/\r\nX: y",
+                             "a/\"", "a/?q", "u@a", "a-host-name-too-long-for-the-buffer.example"};
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) assert(!zone_url_parse(bad[i], z, sizeof(z)));
+        assert(zone_url_parse("a2345678901234567890123456789012", z, sizeof(z)) && strlen(z) == 39);  // just fits
+        assert(!zone_url_parse("a23456789012345678901234567890123", z, sizeof(z)));
     }
 
     struct nl_tx t = {0};

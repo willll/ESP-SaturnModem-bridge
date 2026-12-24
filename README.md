@@ -113,7 +113,7 @@ they are if you don't need them:
 | `wifi_ssid`, `wifi_password` | Your 2.4 GHz network |
 | `hostname` | The bridge's name in your router's device list |
 | `web_user`, `web_password` | Login for the bridge's page on your network. Empty: any user name, with the setup password |
-| `netlink_zone` | Address of a [netlink-zone](https://github.com/willll/netlink-zone) server, for its game lobby |
+| `netlink_zone` | Address of a [netlink-zone](https://github.com/willll/netlink-zone) server, for its game lobby. Also on the Bridge tab of the bridge's page |
 | `dns_override` | Sends names or URLs the Saturn looks up somewhere else |
 
 `data/config.json` holds your passwords in plain text; git ignores it.

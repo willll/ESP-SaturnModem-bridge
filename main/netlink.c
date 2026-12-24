@@ -75,6 +75,28 @@ bool url_host(const char *url, char *out, size_t size)
     return true;
 }
 
+bool zone_url_parse(const char *s, char *out, size_t size)
+{
+    static const char host_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_";
+    if (!strncasecmp(s, "http://", 7)) s += 7;
+    else if (!*s) return size && !(*out = 0);
+    size_t n = strlen(s), host = strspn(s, host_chars);
+    if (n && s[n - 1] == '/') n--;
+    if (!host || host >= 64 || n + 8 > size) return false;  // 64: the relay's host buffer
+    const char *p = s + host;
+    if (*p == ':') {
+        size_t digits = strspn(++p, "0123456789");
+        long port = digits && digits <= 5 ? atol(p) : 0;
+        if (port < 1 || port > 65535) return false;
+        p += digits;
+    }
+    if (*p && *p != '/') return false;
+    for (; *p; p++)
+        if (*p <= ' ' || *p > '~' || strchr("\"<>\\?#", *p)) return false;  // it goes in URLs and a redirect
+    snprintf(out, size, "http://%.*s", (int)n, s);
+    return true;
+}
+
 size_t nl_pack(struct nl_tx *t, const uint8_t *data, size_t n, uint8_t *out)
 {
     memmove(t->msg[1], t->msg[0], 4 * sizeof(t->msg[0]));
