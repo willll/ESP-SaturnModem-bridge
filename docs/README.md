@@ -294,6 +294,7 @@ DreamPi.
   `0`) the first time, which the game then remembers, or type `4821`, which always works. Each bridge answers its Saturn and sends the game to the zone, which pairs the two
   calls and passes the data between them: neither player needs a port forward, only the zone's server (UDP
   20000). Any other number, or no answer from the zone within 3 s, goes on as the table says.
+  The game data isn't encrypted: [the options, compared](encryption.md).
 - **Matchmaking:** uses NetLink Revival's server (saturn.dreampipe.net) and Google's STUN server to find each
   player's public address. Usually no port forwarding is needed, but it can fail behind strict (symmetric) NATs,
   such as some mobile or carrier-grade connections. Both players must dial the same game id `XX`.
