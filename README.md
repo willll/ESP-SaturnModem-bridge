@@ -44,21 +44,82 @@ makes everything one board.
 
 ## Quick start
 
-1. Build the hardware and set the boost module to 9V **before** it meets the modem: before you connect the modem, or
-   for the circuit inside the modem, before you solder it in. See [Bring-up](docs/README.md#bring-up). The red LED
-   lights when the charger powers the board.
-2. Flash with [PlatformIO](https://platformio.org/), through the DevKit's COM port. The modem can stay plugged in:
+### 1. Build the hardware
 
-   ```sh
-   pio run -t upload
-   pio device monitor
-   ```
+Follow the [build guide](docs/README.md), and set the boost module to 9V **before** it meets the modem: before you
+connect the modem, or for the circuit inside the modem, before you solder it in. Then do the checks in
+[Bring-up](docs/README.md#bring-up). The red LED lights when the charger powers the board.
 
-3. While the green LED is off, the setup network is open. Join the **SaturnBridge-Setup** Wi-Fi network, with the
-   password shown in the monitor, and enter your own network's name and password (2.4 GHz only). The green LED lights
-   once the bridge is on your Wi-Fi. Later, the same page is at the bridge's own address on your network, behind
-   the same password, or your own login set in `data/config.json`. More in [Wi-Fi setup](docs/README.md#wi-fi-setup).
-4. Plug the Saturn into the modem's RJ11 jack and dial. The yellow LED lights when the modem answers:
+### 2. Get the tools and the source
+
+Install [PlatformIO Core](https://platformio.org/install/cli) and git, then:
+
+```sh
+git clone https://github.com/willll/ESP-SaturnModem-bridge.git
+cd ESP-SaturnModem-bridge
+```
+
+If the shell can't find `pio`, add `~/.platformio/penv/bin` to your `PATH`.
+
+### 3. Build the firmware
+
+```sh
+pio run
+```
+
+The first build downloads the ESP32-S3 toolchain and ESP-IDF, so it needs an Internet connection and takes longer.
+
+### 4. Flash the board
+
+Keep the charger connected, and plug the PC into the DevKit's **COM** port, not its native USB port. The modem can
+stay plugged in. Before the first time, do the one-time board check in
+[Upload and console](docs/README.md#upload-and-console).
+
+```sh
+tools/flash.sh -t monitor
+```
+
+This builds if needed, flashes, then opens the console (Ctrl+C closes it). Add `--upload-port <port>` if it picks the
+wrong port. On Windows, run `pio run -t upload -t monitor` instead. On Linux, "permission denied" on the port usually
+means your user must join the `dialout` group, then log in again.
+
+To update later, `git pull` and run the same command. Your settings stay on the board.
+
+### 5. Configure
+
+**Wi-Fi, from a phone or PC.** While the green LED is off, the setup network is open:
+
+1. Join the **SaturnBridge-Setup** Wi-Fi network, with the password shown in the console.
+2. The setup page opens by itself. If not, go to `http://192.168.4.1`.
+3. Enter your network's name and password (2.4 GHz only) and press **Save and restart**. The green LED lights once
+   the bridge is on your Wi-Fi.
+
+Later, the same page is at the bridge's own address on your network (`Settings page:` in the console). To change
+networks, hold the DevKit's BOOT button for 3 s. More in [Wi-Fi setup](docs/README.md#wi-fi-setup).
+
+**Everything else, from a file (optional).** Copy the example, fill it in and upload it:
+
+```sh
+cp -n data/config.example.json data/config.json
+pio run -t uploadfs
+```
+
+This **replaces all the settings on the board**, Wi-Fi included, so fill in the Wi-Fi fields too. Leave the others as
+they are if you don't need them:
+
+| Setting | Purpose |
+|---------|---------|
+| `wifi_ssid`, `wifi_password` | Your 2.4 GHz network |
+| `hostname` | The bridge's name in your router's device list |
+| `web_user`, `web_password` | Login for the bridge's page on your network. Empty: any user name, with the setup password |
+| `netlink_zone` | Address of a [netlink-zone](https://github.com/willll/netlink-zone) server, for its game lobby |
+| `dns_override` | Sends names or URLs the Saturn looks up somewhere else |
+
+`data/config.json` holds your passwords in plain text; git ignores it.
+
+### 6. Dial
+
+Plug the Saturn into the modem's RJ11 jack and dial. The yellow LED lights when the modem answers:
 
 | Dial | What happens |
 |------|--------------|
@@ -92,7 +153,8 @@ logged.
 | `main/main.c` | Modem, Wi-Fi, setup page, PPP and game tunnel |
 | `main/netlink.c` | Parsing and packet format, with no ESP-IDF dependency |
 | `test/test_netlink.c` | Test for `netlink.c`, runs on a PC |
-| `data/config.example.json` | Copy to `data/config.json` (ignored by git) for optional Wi-Fi settings and network name, then `pio run -t uploadfs` |
+| `tools/flash.sh` | Builds and flashes the firmware |
+| `data/config.example.json` | Template for `data/config.json`: see [Configure](#5-configure) |
 
 Run the test:
 
