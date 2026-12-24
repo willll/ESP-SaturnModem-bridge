@@ -84,7 +84,8 @@ wrong port. On Windows, run `pio run -t upload -t monitor` instead. On Linux, "p
 means your user must join the `dialout` group, then log in again.
 
 To update later, `git pull`, delete `sdkconfig.esp32s3` (PlatformIO's copy of the build settings, which would hide
-changed ones) and run the same command. Your settings stay on the board.
+changed ones), run `pio run -t clean` (or an old bootloader may be reused) and run the same command. Your settings
+stay on the board.
 
 ### 5. Configure
 
@@ -146,6 +147,7 @@ logged.
 | Saturn gets no dial tone after `Dial tone on` | The line pins should read 3–9V: check the 9V setting and the cut trace |
 | `No opponent`, `STUN failed` or `Match server ... failed` | Port forwarding or a strict NAT: see [Dialing from the Saturn](docs/README.md#dialing-from-the-saturn) |
 | `Brownout detector was triggered` | Use a stronger charger or a larger C1 |
+| Restarts forever after `XMC flash startup fail` | An XMC XM25QH128A flash chip (ID `20 7018`), which ESP-IDF 6.1.1 refuses. The project's bootloader accepts it: run `pio run -t clean`, then flash again. The message still shows at each start, harmless if startup continues |
 
 ## Development
 
@@ -153,6 +155,7 @@ logged.
 |------|----------|
 | `main/main.c` | Modem, Wi-Fi, setup page, PPP and game tunnel |
 | `main/netlink.c` | Parsing and packet format, with no ESP-IDF dependency |
+| `bootloader_components/` | Lets the bootloader accept the XM25QH128A flash chip |
 | `test/test_netlink.c` | Test for `netlink.c`, runs on a PC |
 | `tools/flash.sh` | Builds and flashes the firmware |
 | `data/config.example.json` | Template for `data/config.json`: see [Configure](#5-configure) |
