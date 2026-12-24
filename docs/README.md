@@ -177,6 +177,12 @@ Same circuit as the schematic, J3 and D1 included, without the modem case, J1 or
 | — | 1 | 5V 2A charger with a USB-A output | Feeds J3. Total draw is about 650 mA peak |
 | — | — | Hookup wire, thin 2-wire lead, solder, acrylic or silicone coating | Twist the D+/D- wires together and keep them under 10 cm |
 
+Example: the main parts for the build with the
+[inducer inside the modem](#alternative-inducer-inside-the-modem-case), so U3, R1 and C2 are already in U2's case and
+there is no J2. Not shown: the LEDs (D2-D4), the female headers, the phone cord, the charger and the wire.
+
+![Parts laid out and labelled: J1 and J3 USB-A breakouts, C1, U2 with the inducer inside, R2, R3 and R4, D1, perfboard and ESP32-S3 with its pin headers](photo-parts.jpg)
+
 ### Power input
 
 J3 only uses VBUS (pin 1) and GND (pin 4). Either kind of USB-A connector works:
