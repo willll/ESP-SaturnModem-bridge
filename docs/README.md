@@ -257,6 +257,7 @@ carries 48V plus a 90V ring signal.
 | `#0XX#` | NetLink game: wait for a direct call, and register on the match server for game `XX` |
 | `#NXX#` (N = 1–9) | NetLink game: ask the match server for a player waiting on game `XX` |
 | `#a*b*c*d#` or `#aaabbbcccddd#` | NetLink game: call the opponent at IP address a.b.c.d |
+| `1` to `9`, with `netlink_zone` set | NetLink game: the race you joined on the NetLink Zone lobby page (see below) |
 | `*70` | Ignored (call-waiting prefix). The dial tone keeps going for the real number |
 | Other `#…#` numbers (XBAND) | Not supported, not answered |
 
@@ -265,6 +266,12 @@ DreamPi.
 - **Direct calls:** the waiting player's router must forward **TCP 65432** and **UDP 20001** to the ESP32's LAN IP.
   Give the ESP32 a fixed DHCP reservation so the forward keeps working. The caller dials the waiting player's
   public IP.
+- **NetLink Zone races:** with `"netlink_zone": "http://192.168.1.50:8080"` in `data/config.json` (the
+  [netlink-zone](https://github.com/willll/netlink-zone) server), the Saturn joins a race from the lobby page:
+  pick **Race <name>**, then **Start the race**, then type `1` and press **Dial** on the game's Dial An
+  Opponent screen (the game remembers the `1`). The bridge asks the zone what that call is and calls the waiting
+  player. Races are opened on an emulator: the game's Wait mode answers when the modem rings, and the bridge
+  can't ring the Saturn. The Bridge tab shows the setting.
 - **Matchmaking:** uses NetLink Revival's server (saturn.dreampipe.net) and Google's STUN server to find each
   player's public address. Usually no port forwarding is needed, but it can fail behind strict (symmetric) NATs,
   such as some mobile or carrier-grade connections. Both players must dial the same game id `XX`.

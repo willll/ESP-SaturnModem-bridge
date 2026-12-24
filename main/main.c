@@ -260,6 +260,29 @@ static void modem_reset(void)
     }
 }
 
+// Optional "netlink_zone" in config.json: the NetLink Zone server, e.g. http://192.168.1.50:8080
+static char zone_url[128];
+
+// A single digit 1-9 asks NetLink Zone what this call is: its race page tells the player to type one. The zone
+// knows this bridge by its address and answers with a game code ("0", "#a*b*c*d#"), or 404 when no race waits.
+static void zone_dial(struct dial *d)
+{
+    char url[160], body[24];
+    snprintf(url, sizeof(url), "%s/netlink/dial", zone_url);
+    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 5000};
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    int n = -1;
+    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+        esp_http_client_get_status_code(c) == 200)
+        n = esp_http_client_read_response(c, body, sizeof(body) - 1);
+    esp_http_client_cleanup(c);
+    body[n > 0 ? n : 0] = 0;
+    *d = dial_parse(body);
+    if (d->mode == DIAL_PPP || d->mode == DIAL_IGNORE) d->mode = DIAL_UNSUPPORTED;  // game codes only
+    ESP_LOGI(TAG, "NetLink Zone: %s", d->mode == DIAL_UNSUPPORTED ? "no race for this bridge" : body);
+    if (d->mode != DIAL_UNSUPPORTED) set_line("NetLink Zone race, dialing %s", body);
+}
+
 // Plays a dial tone until the Saturn dials a number we handle. Returns when the last digit was heard.
 static TickType_t wait_for_dial(struct dial *d)
 {
@@ -300,6 +323,7 @@ static TickType_t wait_for_dial(struct dial *d)
             ESP_LOGI(TAG, "Saturn dialed %s (mode %d)", number, d->mode);
             strcpy(last_number, number);
             set_line("Saturn dialed %s", number);
+            if (n == 1 && number[0] != '0' && zone_url[0]) zone_dial(d);
             if (d->mode != DIAL_IGNORE) break;
             n = 0;  // e.g. *70: keep the dial tone for the real number
         }
@@ -688,6 +712,14 @@ static bool load_config(wifi_config_t *w)
         hostname[0] = 0;
     }
     json_get(json, "web_user", web_user, sizeof(web_user));
+    if (json_get(json, "netlink_zone", zone_url, sizeof(zone_url)) && zone_url[0]) {
+        size_t n = strlen(zone_url);
+        if (zone_url[n - 1] == '/') zone_url[n - 1] = 0;
+        if (strncmp(zone_url, "http://", 7) || strpbrk(zone_url, " \"<>")) {
+            ESP_LOGW(TAG, "Ignoring netlink_zone '%s': use http://host[:port]", zone_url);
+            zone_url[0] = 0;
+        }
+    }
     json_get(json, "web_password", web_pass, sizeof(web_pass));
     if (strchr(web_user, ':')) {  // Basic auth can't carry it
         ESP_LOGW(TAG, "Ignoring web_user: it can't contain ':'");
@@ -852,6 +884,7 @@ static esp_err_t status_get(httpd_req_t *req)
     }
     for (int i = 0; i < n_redirects; i++)
         row(out, sizeof(out), &n, "URL redirect\thttp://%s%s to %s\n", redirects[i].host, redirects[i].path, redirects[i].to);
+    if (zone_url[0]) row(out, sizeof(out), &n, "NetLink Zone\t%s (dial 1-9 to join its races)\n", zone_url);
     row(out, sizeof(out), &n, "Name on network\t%s\n", hostname[0] ? hostname : CONFIG_LWIP_LOCAL_HOSTNAME);
     row(out, sizeof(out), &n, "Setup network\t%s\n", portal ? "open: SaturnBridge-Setup" : "closed");
     row(out, sizeof(out), &n, "Free memory\t%s, lowest %s\n", fmt_size(a, sizeof(a), esp_get_free_heap_size()),
@@ -986,6 +1019,7 @@ static esp_err_t page_save(httpd_req_t *req)
     json_put(f, "hostname", hostname, ",");  // keep what was set from a PC
     json_put(f, "web_user", web_user, ",");
     json_put(f, "web_password", web_pass, ",");
+    json_put(f, "netlink_zone", zone_url, ",");
     json_put_strings(f, "dns_override", dns_items[0], sizeof(dns_items[0]), n_items, "");
     fputs("}\n", f);
     bool ok = fclose(f) == 0;
