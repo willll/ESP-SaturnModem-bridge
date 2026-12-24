@@ -40,6 +40,20 @@ int main(void)
     assert(m.mode == DIAL_WAIT && !strcmp(m.game, "12"));
     assert(dial_parse("0").game[0] == 0);
     assert(dial_parse("#").mode == DIAL_UNSUPPORTED);
+    {
+        struct dial rl = {.mode = DIAL_PPP};
+        assert(relay_parse("relay 20000 0123456789abcdef", &rl) && rl.mode == DIAL_RELAY && rl.relay_port == 20000 &&
+               !strcmp(rl.token, "0123456789abcdef"));
+        rl.mode = DIAL_PPP;
+        assert(!relay_parse("", &rl) && !relay_parse("relay 0 ab", &rl) && !relay_parse("relay 70000 ab", &rl));
+        assert(!relay_parse("relay 20000 ab cd", &rl) && !relay_parse("relay 20000 AB\"", &rl) && rl.mode == DIAL_PPP);
+        assert(!relay_parse("relay 20000 0123456789abcdef0123456789abcdef0", &rl));  // token too long
+        char host[16];
+        assert(url_host("http://192.168.1.50:8080", host, sizeof(host)) && !strcmp(host, "192.168.1.50"));
+        assert(url_host("http://zone.example/x", host, sizeof(host)) && !strcmp(host, "zone.example"));
+        assert(!url_host("https://a", host, sizeof(host)) && !url_host("http://:80", host, sizeof(host)));
+        assert(!url_host("http://a-very-long-host-name.example", host, sizeof(host)));
+    }
 
     struct nl_tx t = {0};
     uint8_t pkt[1024], out[1024], big[NL_PAYLOAD];

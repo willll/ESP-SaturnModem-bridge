@@ -6,13 +6,19 @@
 #include <stdint.h>
 #include <stdio.h>
 
-enum dial_mode { DIAL_PPP, DIAL_IGNORE, DIAL_WAIT, DIAL_CALL, DIAL_MATCH, DIAL_UNSUPPORTED };
+enum dial_mode { DIAL_PPP, DIAL_IGNORE, DIAL_WAIT, DIAL_CALL, DIAL_MATCH, DIAL_UNSUPPORTED, DIAL_RELAY };
 struct dial {
     enum dial_mode mode;
     uint8_t ip[4];  // DIAL_CALL only
     char game[3];   // matchmaking game id: DIAL_MATCH, and DIAL_WAIT from #0XX# (empty for 0 / 00)
+    uint16_t relay_port;  // DIAL_RELAY: NetLink Zone's game relay (UDP, on the zone's host) and our call's token
+    char token[33];
 };
 struct dial dial_parse(const char *number);
+// NetLink Zone's answer for a game call, "relay <port> <token>": makes d a DIAL_RELAY; false if it isn't one.
+bool relay_parse(const char *body, struct dial *d);
+// The host of "http://host[:port][/...]" into out; false if it doesn't fit or there is none.
+bool url_host(const char *url, char *out, size_t size);
 
 // Public address from a STUN Binding response to our request with transaction id txid.
 bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4], uint16_t *port);

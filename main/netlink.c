@@ -51,6 +51,29 @@ struct dial dial_parse(const char *s)
     return d;
 }
 
+bool relay_parse(const char *body, struct dial *d)
+{
+    unsigned port;
+    char token[sizeof(d->token)];
+    int end = 0;
+    if (sscanf(body, "relay %u %32[0-9a-f]%n", &port, token, &end) != 2 || body[end] || !port || port > 65535)
+        return false;
+    d->mode = DIAL_RELAY;
+    d->relay_port = port;
+    strcpy(d->token, token);
+    return true;
+}
+
+bool url_host(const char *url, char *out, size_t size)
+{
+    if (strncmp(url, "http://", 7)) return false;
+    size_t n = strcspn(url + 7, ":/");
+    if (!n || n >= size) return false;
+    memcpy(out, url + 7, n);
+    out[n] = 0;
+    return true;
+}
+
 size_t nl_pack(struct nl_tx *t, const uint8_t *data, size_t n, uint8_t *out)
 {
     memmove(t->msg[1], t->msg[0], 4 * sizeof(t->msg[0]));

@@ -263,13 +263,13 @@ static void modem_reset(void)
 // Optional "netlink_zone" in config.json: the NetLink Zone server, e.g. http://192.168.1.50:8080
 static char zone_url[128];
 
-// A single digit 1-9 asks NetLink Zone what this call is: its race page tells the player to type one. The zone
-// knows this bridge by its address and answers with a game code ("0", "#a*b*c*d#"), or 404 when no race waits.
-static void zone_dial(struct dial *d)
+// Every number dialed asks NetLink Zone first: a game ID it gave out makes the call a game it relays ("relay
+// <port> <token>"); anything else (404, no zone) leaves the call to dial_parse: PPP or a direct game code.
+static void zone_dial(const char *number, struct dial *d)
 {
-    char url[160], body[24];
-    snprintf(url, sizeof(url), "%s/netlink/dial", zone_url);
-    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 5000};
+    char url[192], body[64];
+    snprintf(url, sizeof(url), "%s/netlink/dial?number=%s", zone_url, number);
+    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 3000};
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     int n = -1;
     if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
@@ -277,10 +277,12 @@ static void zone_dial(struct dial *d)
         n = esp_http_client_read_response(c, body, sizeof(body) - 1);
     esp_http_client_cleanup(c);
     body[n > 0 ? n : 0] = 0;
-    *d = dial_parse(body);
-    if (d->mode == DIAL_PPP || d->mode == DIAL_IGNORE) d->mode = DIAL_UNSUPPORTED;  // game codes only
-    ESP_LOGI(TAG, "NetLink Zone: %s", d->mode == DIAL_UNSUPPORTED ? "no race for this bridge" : body);
-    if (d->mode != DIAL_UNSUPPORTED) set_line("NetLink Zone race, dialing %s", body);
+    if (relay_parse(body, d)) {
+        ESP_LOGI(TAG, "NetLink Zone: %s is a game", number);
+        set_line("NetLink Zone game %s", number);
+    } else {
+        ESP_LOGI(TAG, "NetLink Zone: %s is not a game", number);
+    }
 }
 
 // Plays a dial tone until the Saturn dials a number we handle. Returns when the last digit was heard.
@@ -323,7 +325,8 @@ static TickType_t wait_for_dial(struct dial *d)
             ESP_LOGI(TAG, "Saturn dialed %s (mode %d)", number, d->mode);
             strcpy(last_number, number);
             set_line("Saturn dialed %s", number);
-            if (n == 1 && number[0] != '0' && zone_url[0]) zone_dial(d);
+            if (zone_url[0] && strspn(number, "0123456789") == n && strcmp(number, "0") && strcmp(number, "00"))
+                zone_dial(number, d);
             if (d->mode != DIAL_IGNORE) break;
             n = 0;  // e.g. *70: keep the dial tone for the real number
         }
@@ -512,15 +515,59 @@ static bool nl_handshake(const struct dial *d, struct sockaddr_in *peer)
 }
 
 // netlink.py sender/listener: modem bytes <-> UDP until either side goes away.
-static void nl_exchange(const struct dial *d, const struct sockaddr_in *peer)
+static int game_socket(uint16_t port)
+{
+    struct sockaddr_in me = {.sin_family = AF_INET, .sin_port = htons(port)};
+    int s = socket(AF_INET, SOCK_DGRAM, 0), tos = 184;  // DSCP EF, like netlink.py
+    setsockopt(s, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+    bind(s, (struct sockaddr *)&me, sizeof(me));
+    return s;
+}
+
+// NetLink Zone's relay: "HELLO <token>" every second until it answers "MATCH", once the other player's call is
+// there too. Then the relay is the opponent: it forwards our datagrams, from the same socket, to the other side.
+static bool nl_relay(const struct dial *d, int s, struct sockaddr_in *relay)
+{
+    char host[64], hello[48], buf[16];
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM}, *res = NULL;
+    if (!url_host(zone_url, host, sizeof(host)) || getaddrinfo(host, NULL, &hints, &res) || !res) {
+        ESP_LOGW(TAG, "NetLink Zone host not found");
+        return false;
+    }
+    *relay = *(struct sockaddr_in *)res->ai_addr;
+    relay->sin_port = htons(d->relay_port);
+    freeaddrinfo(res);
+    int len = snprintf(hello, sizeof(hello), "HELLO %s", d->token);
+    ESP_LOGI(TAG, "Waiting up to 2 min for the opponent on the NetLink Zone relay");
+    set_line("game call, waiting for the opponent on NetLink Zone");
+    TickType_t start = xTaskGetTickCount(), last = start - pdMS_TO_TICKS(1000);
+    while (!hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(120000)) {
+        if (xTaskGetTickCount() - last >= pdMS_TO_TICKS(1000)) {
+            sendto(s, hello, len, 0, (struct sockaddr *)relay, sizeof(*relay));
+            last = xTaskGetTickCount();
+        }
+        struct sockaddr_in from;
+        socklen_t from_len = sizeof(from);
+        int n = recvfrom(s, buf, sizeof(buf), MSG_DONTWAIT, (struct sockaddr *)&from, &from_len);
+        if (n == 5 && !memcmp(buf, "MATCH", 5) && from.sin_addr.s_addr == relay->sin_addr.s_addr &&
+            from.sin_port == relay->sin_port) {
+            ESP_LOGI(TAG, "Opponent found");
+            opponent = *relay, set_line("game call through NetLink Zone");
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    ESP_LOGI(TAG, "No opponent");
+    set_line("game call, no opponent");
+    return false;
+}
+
+// netlink.py sender/listener: modem bytes <-> UDP socket s until either side goes away. Closes s.
+static void nl_exchange(int s, const struct sockaddr_in *peer)
 {
     static struct nl_tx t;
     static uint8_t in[NL_PAYLOAD], pkt[1500], out[1500];
     const struct sockaddr *to = (const struct sockaddr *)peer;
-    struct sockaddr_in me = {.sin_family = AF_INET, .sin_port = htons(d->mode == DIAL_WAIT ? 20001 : 20002)};
-    int s = socket(AF_INET, SOCK_DGRAM, 0), tos = 184;  // DSCP EF, like netlink.py
-    setsockopt(s, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
-    bind(s, (struct sockaddr *)&me, sizeof(me));
     sendto(s, "OPEN_SHIRO", 10, 0, to, sizeof(*peer));  // opens our NAT towards the opponent
 
     memset(&t, 0, sizeof(t));
@@ -562,7 +609,13 @@ static void serve_netlink(const struct dial *d)
     struct sockaddr_in peer;
     // netlink.py modem settings: no auto-retrain, no compression, error correction fallback, DCD/DTR
     if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
-        if (nl_handshake(d, &peer)) nl_exchange(d, &peer);
+        if (d->mode == DIAL_RELAY) {
+            int s = game_socket(0);
+            if (nl_relay(d, s, &peer)) nl_exchange(s, &peer);
+            else close(s);
+        } else if (nl_handshake(d, &peer)) {
+            nl_exchange(game_socket(d->mode == DIAL_WAIT ? 20001 : 20002), &peer);
+        }
     }
     escape_and_hang_up();
 }
@@ -747,6 +800,20 @@ static bool load_config(wifi_config_t *w)
             }
         }
     }
+    // NetLink Zone serves the games' www.sega.com pages, unless an entry already sends that name elsewhere
+    bool sega = false;
+    for (int i = 0; i < n_overrides; i++) sega |= !strcasecmp(overrides[i].name, "www.sega.com");
+    if (zone_url[0] && !sega) {
+        char entry[sizeof(zone_url) + 32];
+        snprintf(entry, sizeof(entry), "http://www.sega.com=%s", zone_url);
+        if (n_redirects < DNS_OVERRIDES && n_overrides < DNS_OVERRIDES && url_redirect_parse(entry, &redirects[n_redirects])) {
+            n_redirects++;
+            strcpy(overrides[n_overrides].name, "www.sega.com");
+            memcpy(overrides[n_overrides++].ip, (uint8_t[]){192, 168, 167, 1}, 4);
+        } else {
+            ESP_LOGW(TAG, "netlink_zone: no room to send www.sega.com there");
+        }
+    }
     if (!json_get(json, "wifi_ssid", ssid, sizeof(ssid)) || !ssid[0] || !json_get(json, "wifi_password", pass, sizeof(pass)))
         return false;
     memcpy(w->sta.ssid, ssid, strlen(ssid));  // 32-char SSIDs and 64-char keys are not NUL-terminated
@@ -884,7 +951,7 @@ static esp_err_t status_get(httpd_req_t *req)
     }
     for (int i = 0; i < n_redirects; i++)
         row(out, sizeof(out), &n, "URL redirect\thttp://%s%s to %s\n", redirects[i].host, redirects[i].path, redirects[i].to);
-    if (zone_url[0]) row(out, sizeof(out), &n, "NetLink Zone\t%s (dial 1-9 to join its races)\n", zone_url);
+    if (zone_url[0]) row(out, sizeof(out), &n, "NetLink Zone\t%s (asked first for every number dialed)\n", zone_url);
     row(out, sizeof(out), &n, "Name on network\t%s\n", hostname[0] ? hostname : CONFIG_LWIP_LOCAL_HOSTNAME);
     row(out, sizeof(out), &n, "Setup network\t%s\n", portal ? "open: SaturnBridge-Setup" : "closed");
     row(out, sizeof(out), &n, "Free memory\t%s, lowest %s\n", fmt_size(a, sizeof(a), esp_get_free_heap_size()),
