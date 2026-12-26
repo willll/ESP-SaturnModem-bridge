@@ -259,6 +259,34 @@ int main(void)
     assert(!hostname_ok("") && !hostname_ok("-a") && !hostname_ok("a-") && !hostname_ok("my bridge") &&
            !hostname_ok("bridge.local") && !hostname_ok("A12345678901234567890123456789012"));
 
+    // Manual IP settings: address, netmask, gateway, DNS server
+    static const struct { char s[4][16]; bool ok; } ips[] = {
+        {{"192.168.1.50", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, true},
+        {{"10.1.2.3", "255.0.0.0", "10.200.0.1", "10.200.0.1"}, true},
+        {{"192.168.1.2", "255.255.255.252", "192.168.1.1", "1.1.1.1"}, true},
+        {{"", "", "", ""}, false},
+        {{"192.168.1.50", "255.255.255.0", "192.168.1.1", ""}, false},
+        {{"192.168.1", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},
+        {{"192.168.1.256", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},
+        {{"192.168.1.50 ", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},
+        {{"fe80::1", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},
+        {{"192.168.1.50", "255.0.255.0", "192.168.1.1", "8.8.8.8"}, false},      // holes in the netmask
+        {{"192.168.1.50", "0.0.0.0", "192.168.1.1", "8.8.8.8"}, false},
+        {{"192.168.1.50", "255.255.255.255", "192.168.1.1", "8.8.8.8"}, false},
+        {{"192.168.1.50", "255.255.255.0", "192.168.2.1", "8.8.8.8"}, false},    // gateway on another network
+        {{"192.168.1.1", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},     // the gateway's own address
+        {{"192.168.1.0", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},     // network address
+        {{"192.168.1.255", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, false},   // broadcast address
+        {{"192.168.1.50", "255.255.255.0", "192.168.1.255", "8.8.8.8"}, false},
+        {{"224.0.0.5", "255.255.255.0", "224.0.0.1", "8.8.8.8"}, false},         // multicast
+        {{"192.168.1.50", "255.255.255.0", "192.168.1.1", "0.0.0.0"}, false},
+    };
+    for (size_t i = 0; i < sizeof(ips) / sizeof(ips[0]); i++) {
+        uint8_t o[4][4];
+        assert(static_ip_parse(ips[i].s, o) == ips[i].ok);
+        if (!i) assert(!memcmp(o, "\xc0\xa8\x01\x32\xff\xff\xff\x00\xc0\xa8\x01\x01\x08\x08\x08\x08", 16));
+    }
+
     const char *pw = "abcde23456";
     assert(basic_auth_ok("Basic YWRtaW46YWJjZGUyMzQ1Ng==", "", pw));   // admin:abcde23456
     assert(basic_auth_ok("Basic OmFiY2RlMjM0NTY=", "", pw));           // empty user name

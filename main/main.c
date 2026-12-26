@@ -754,6 +754,11 @@ static char hostname[33];  // optional "hostname" in config.json; empty keeps ES
 // Optional login of the home network page; an empty password means the setup password, an empty user any user.
 static char web_user[33], web_pass[65];
 static char wifi_ssid[33], wifi_pass[65];  // as saved, for save_config
+// Manual IP settings, in static_ip_parse's order; an empty address means DHCP.
+static const char *const ip_keys[4] = {"ip_address", "netmask", "gateway", "dns_server"};
+static const char ip_dhcp[4][16];
+static char ip_text[4][16];
+static uint8_t ip_set[4][4];  // ip_text, parsed
 
 static bool load_config(wifi_config_t *w)
 {
@@ -774,6 +779,12 @@ static bool load_config(wifi_config_t *w)
     if (json_get(json, "netlink_zone", zone, sizeof(zone)) && !zone_url_parse(zone, zone_url, sizeof(zone_url)))
         ESP_LOGW(TAG, "Ignoring netlink_zone '%s': use http://host[:port]", zone);
     json_get(json, "web_password", web_pass, sizeof(web_pass));
+    for (int i = 0; i < 4; i++)
+        if (!json_get(json, ip_keys[i], ip_text[i], sizeof(ip_text[i]))) ip_text[i][0] = 0;
+    if (ip_text[0][0] && !static_ip_parse(ip_text, ip_set)) {
+        ESP_LOGW(TAG, "Ignoring ip_address '%s': it needs a matching netmask, gateway and dns_server. Using DHCP", ip_text[0]);
+        ip_text[0][0] = 0;
+    }
     if (strchr(web_user, ':')) {  // Basic auth can't carry it
         ESP_LOGW(TAG, "Ignoring web_user: it can't contain ':'");
         web_user[0] = 0;
@@ -835,7 +846,7 @@ static esp_err_t page_get(httpd_req_t *req)
         "[role=tab][aria-selected=true]{border-color:#06c;color:#06c;font-weight:bold}\n"
         "table{border-collapse:collapse;width:100%}td{padding:.3em .5em;border-bottom:1px solid #ddd;vertical-align:top}\n"
         "td:first-child{color:#555;white-space:nowrap;width:1%}#up{color:#777;font-size:90%}td,pre{overflow-wrap:anywhere}\n"
-        "input:not([type=checkbox]){width:100%;max-width:24em;padding:.4em;font-size:1em;box-sizing:border-box}\n"
+        "input:not([type=checkbox],[type=radio]){width:100%;max-width:24em;padding:.4em;font-size:1em;box-sizing:border-box}\n"
         "pre{background:#111;color:#ddd;padding:.5em;height:24em;overflow:auto;font-size:12px;white-space:pre-wrap;margin:0 0 .5em}\n"
         "</style></head><body><h1>Saturn modem bridge</h1>\n"
         "<div role=tablist aria-label=Sections><button role=tab aria-controls=call>Call</button><button role=tab aria-controls=bridge>Bridge</button>"
@@ -853,7 +864,16 @@ static esp_err_t page_get(httpd_req_t *req)
         "<p><label for=s>Network name</label><br><input id=s name=ssid maxlength=32 required autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
         "<p><label for=p>Password (leave blank if the network has none)</label><br><input id=p name=password type=password minlength=8 maxlength=64 autocapitalize=none autocorrect=off spellcheck=false>\n"
         "<br><label><input type=checkbox onchange=\"p.type=checked?'text':'password'\"> Show password</label></p>\n"
-        "<p><button>Save and restart</button></p></form></section>\n"
+        "<p><button>Save and restart</button></p></form>\n"
+        "<h2>IP address</h2><form method=post action=/ip>\n"
+        "<p><label><input type=radio id=ia name=mode value=dhcp checked> Automatic, from your router (DHCP)</label><br>"
+        "<label><input type=radio id=im name=mode value=manual> Manual</label></p>\n"
+        "<fieldset id=mf disabled><legend>Manual settings (IPv4)</legend>\n"
+        "<p><label for=i0>IP address, outside your router's DHCP range</label><br><input id=i0 name=ip_address maxlength=15 required inputmode=decimal autocomplete=off></p>\n"
+        "<p><label for=i1>Netmask</label><br><input id=i1 name=netmask maxlength=15 required inputmode=decimal autocomplete=off></p>\n"
+        "<p><label for=i2>Gateway (your router)</label><br><input id=i2 name=gateway maxlength=15 required inputmode=decimal autocomplete=off></p>\n"
+        "<p><label for=i3>DNS server</label><br><input id=i3 name=dns_server maxlength=15 required inputmode=decimal autocomplete=off></p></fieldset>\n"
+        "<p><button id=ib disabled>Save and restart</button></p></form></section>\n"
         "<p id=up aria-live=polite>Loading...</p>\n"
         "<script>\n"
         "let tabs=[...document.querySelectorAll('[role=tab]')],ids=tabs.map(b=>b.getAttribute('aria-controls'));\n"
@@ -865,11 +885,14 @@ static esp_err_t page_get(httpd_req_t *req)
         "let t=await(await fetch('/status',{cache:'no-store'})).text(),tb=ct;ct.textContent=st.textContent='';\n"
         "for(let l of t.split('\\n')){if(!l){tb=st;continue}let i=l.indexOf('\\t'),r=tb.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
         "if(zs.disabled){z.value=(/^NetLink Zone\\t(\\S+)/m.exec(t)||['',''])[1];zs.disabled=false}\n"
+        "if(ib.disabled){let m=/^IP (?:settings\\tmanual: |address\\t)([\\d.]+), netmask ([\\d.]+), gateway ([\\d.]+), DNS ([\\d.]+)/m.exec(t);"
+        "if(m)[i0,i1,i2,i3].forEach((e,i)=>e.value=m[i+1]);im.checked=/^IP settings\\tmanual/m.test(t);mf.disabled=!im.checked;ib.disabled=false}\n"
         "rc.textContent=/^Recording\\ton/m.test(t)?'Stop recording':'Record a call';\n"
         "let end=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=await(await fetch('/log',{cache:'no-store'})).text();if(end)lg.scrollTop=lg.scrollHeight;\n"
         "up.textContent='Updated '+new Date().toLocaleTimeString()+', every 2 s'}\n"
         "catch(e){up.textContent='The bridge is not answering ('+new Date().toLocaleTimeString()+')'}setTimeout(poll,2000)}\n"
         "rs.onclick=async()=>{if(!confirm('Restart the bridge? A call in progress is cut.'))return;up.textContent='Restarting...';await fetch('/restart',{method:'POST'}).catch(()=>{})};\n"
+        "ia.onchange=im.onchange=()=>{mf.disabled=!im.checked};\n"
         "hu.onclick=async()=>{up.textContent=await(await fetch('/hangup',{method:'POST'})).text()};\n"
         "lc.onclick=async()=>{if((await fetch('/clear',{method:'POST'})).ok)lg.textContent=''};\n"
         "rc.onclick=async()=>{rc.textContent=await(await fetch('/record',{method:'POST'})).text()};poll()\n"
@@ -914,7 +937,7 @@ static void row(char *out, size_t cap, size_t *n, const char *fmt, ...)
 // One "label<TAB>value" line per row, for the page's tables: the call rows, an empty line, the bridge rows.
 static esp_err_t status_get(httpd_req_t *req)
 {
-    char out[1800], a[16], b[16];  // a and b: one formatted size or time each per row
+    char out[2048], a[16], b[16];  // a and b: one formatted size or time each per row
     size_t n = 0;
     int64_t up = esp_timer_get_time() / 1000000, since = (esp_timer_get_time() - line_since) / 1000000;
     row(out, sizeof(out), &n, "Phone line\t%s, for %s\n", line_state, fmt_duration(a, sizeof(a), since));
@@ -940,11 +963,19 @@ static esp_err_t status_get(httpd_req_t *req)
     row(out, sizeof(out), &n, "\n");  // the call rows above, the bridge rows below
     row(out, sizeof(out), &n, "Uptime\t%s\n", fmt_duration(a, sizeof(a), up));
     row(out, sizeof(out), &n, "Modem\t%s\n", modem ? "connected" : "not found: plug it into J1");
+    if (ip_text[0][0])  // before the address row: the page fills its form from the first of the two
+        row(out, sizeof(out), &n, "IP settings\tmanual: %s, netmask %s, gateway %s, DNS %s\n", ip_text[0], ip_text[1],
+            ip_text[2], ip_text[3]);
+    else
+        row(out, sizeof(out), &n, "IP settings\tautomatic (DHCP)\n");
     wifi_ap_record_t ap;
     esp_netif_ip_info_t ip;
+    esp_netif_dns_info_t dns = {0};
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK && esp_netif_get_ip_info(sta, &ip) == ESP_OK) {
         row(out, sizeof(out), &n, "Wi-Fi\t%s, channel %d, signal %d dBm\n", (char *)ap.ssid, ap.primary, ap.rssi);
-        row(out, sizeof(out), &n, "IP address\t" IPSTR ", gateway " IPSTR "\n", IP2STR(&ip.ip), IP2STR(&ip.gw));
+        esp_netif_get_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns);
+        row(out, sizeof(out), &n, "IP address\t" IPSTR ", netmask " IPSTR ", gateway " IPSTR ", DNS " IPSTR "\n",
+            IP2STR(&ip.ip), IP2STR(&ip.netmask), IP2STR(&ip.gw), IP2STR(&dns.ip.u_addr.ip4));
     } else {
         row(out, sizeof(out), &n, "Wi-Fi\tnot connected\n");
     }
@@ -1094,7 +1125,7 @@ static bool read_form(httpd_req_t *req, char *body, size_t size)
 }
 
 // Writes config.json with these settings, and the others as they are.
-static bool save_config(const char *ssid, const char *pass, const char *zone)
+static bool save_config(const char *ssid, const char *pass, const char *zone, const char ip[4][16])
 {
     // SPIFFS can't rename over a file: write a copy, then swap, so a failed write keeps the old settings.
     FILE *f = fopen(CONFIG_TMP, "w");
@@ -1102,6 +1133,7 @@ static bool save_config(const char *ssid, const char *pass, const char *zone)
     fputs("{\n", f);
     json_put(f, "wifi_ssid", ssid, ",");
     json_put(f, "wifi_password", pass, ",");
+    for (int i = 0; i < 4; i++) json_put(f, ip_keys[i], ip[i], ",");
     json_put(f, "hostname", hostname, ",");
     json_put(f, "web_user", web_user, ",");
     json_put(f, "web_password", web_pass, ",");
@@ -1126,7 +1158,9 @@ static esp_err_t page_save(httpd_req_t *req)
     if (!valid)
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "Network name must be 1-32 characters, password empty or 8-64 characters");
-    if (!save_config(ssid, pass, zone_url))
+    // A manual address belongs to one network: moving to another goes back to DHCP, or the bridge could be unreachable.
+    bool moved = wifi_ssid[0] && strcmp(ssid, wifi_ssid);
+    if (!save_config(ssid, pass, zone_url, moved ? ip_dhcp : ip_text))
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "Setup page saved Wi-Fi network %s, restarting", ssid);
     httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
@@ -1148,13 +1182,40 @@ static esp_err_t zone_save(httpd_req_t *req)
         !zone_url_parse(form, zone, sizeof(zone)))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "Use an IP address or a http:// URL, such as 192.168.1.50:8080 (no https)");
-    if (!save_config(wifi_ssid, wifi_pass, zone))
+    if (!save_config(wifi_ssid, wifi_pass, zone, ip_text))
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "NetLink Zone set to '%s' from the web page, restarting", zone);
     httpd_resp_sendstr(req, "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
                             "<meta name=viewport content='width=device-width,initial-scale=1'>"
                             "<p>Saved. The bridge restarts, which takes a few seconds.</p>"
                             "<p><a href='/#bridge'>Back to the bridge</a></p></html>");
+    vTaskDelay(pdMS_TO_TICKS(1000));  // let the response reach the browser
+    esp_restart();
+    return ESP_OK;
+}
+
+// The IP address form: DHCP, or manual settings.
+static esp_err_t ip_save(httpd_req_t *req)
+{
+    char body[256], mode[8], ip[4][16] = {0}, page[640];
+    uint8_t parsed[4][4];
+    if (!read_form(req, body, sizeof(body))) return ESP_OK;
+    bool ok = httpd_query_key_value(body, "mode", mode, sizeof(mode)) == ESP_OK, manual = ok && !strcmp(mode, "manual");
+    for (int i = 0; manual && i < 4; i++) ok &= httpd_query_key_value(body, ip_keys[i], ip[i], sizeof(ip[i])) == ESP_OK;
+    if (!ok || (manual ? !static_ip_parse(ip, parsed) : strcmp(mode, "dhcp")))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                   "Nothing saved. Use four IPv4 addresses such as 192.168.1.50, 255.255.255.0, 192.168.1.1 "
+                                   "and 192.168.1.1, with the gateway on the same network as the bridge");
+    if (!save_config(wifi_ssid, wifi_pass, zone_url, ip))
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
+    ESP_LOGI(TAG, "IP address set to %s from the web page, restarting", manual ? ip[0] : "DHCP");
+    snprintf(page, sizeof(page), "<!DOCTYPE html><html lang=en><meta charset=utf-8><title>Saved</title>"
+             "<meta name=viewport content='width=device-width,initial-scale=1'>"
+             "<p>Saved. The bridge restarts, which takes a few seconds.</p>%s%s%s"
+             "<p>Can't reach it? Hold its BOOT button for 3 seconds to open the SaturnBridge-Setup network, and change this "
+             "again there.</p></html>", manual ? "<p>Its page is now at <a href='http://" : "<p>Your router now gives it an address"
+             ": look for it in the router's device list.</p>", manual ? ip[0] : "", manual ? "/'>its new address</a>.</p>" : "");
+    httpd_resp_sendstr(req, page);
     vTaskDelay(pdMS_TO_TICKS(1000));  // let the response reach the browser
     esp_restart();
     return ESP_OK;
@@ -1188,6 +1249,7 @@ static const httpd_uri_t pages[] = {
     {.uri = "/", .method = HTTP_GET, .handler = page_get},
     {.uri = "/save", .method = HTTP_POST, .handler = page_save},
     {.uri = "/zone", .method = HTTP_POST, .handler = zone_save},
+    {.uri = "/ip", .method = HTTP_POST, .handler = ip_save},
     {.uri = "/status", .method = HTTP_GET, .handler = status_get},
     {.uri = "/log", .method = HTTP_GET, .handler = log_get},
     {.uri = "/clear", .method = HTTP_POST, .handler = clear_post},
@@ -1389,6 +1451,17 @@ void app_main(void)
     sta = esp_netif_create_default_wifi_sta();
     ap_netif = esp_netif_create_default_wifi_ap();
     if (hostname[0]) ESP_ERROR_CHECK(esp_netif_set_hostname(sta, hostname));  // before DHCP starts
+    if (ip_text[0][0]) {
+        esp_netif_ip_info_t ip;
+        esp_netif_dns_info_t dns = {.ip.type = ESP_IPADDR_TYPE_V4};
+        memcpy(&ip.ip, ip_set[0], 4);
+        memcpy(&ip.netmask, ip_set[1], 4);
+        memcpy(&ip.gw, ip_set[2], 4);
+        memcpy(&dns.ip.u_addr.ip4, ip_set[3], 4);
+        ESP_ERROR_CHECK(esp_netif_dhcpc_stop(sta));
+        ESP_ERROR_CHECK(esp_netif_set_ip_info(sta, &ip));  // clears the DNS server, so that goes last
+        ESP_ERROR_CHECK(esp_netif_set_dns_info(sta, ESP_NETIF_DNS_MAIN, &dns));
+    }
     wifi_init_config_t wifi_init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&wifi_init));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));

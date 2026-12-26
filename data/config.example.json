@@ -1,6 +1,10 @@
 {
   "wifi_ssid": "",
   "wifi_password": "",
+  "ip_address": "",
+  "netmask": "",
+  "gateway": "",
+  "dns_server": "",
   "hostname": "saturn-bridge",
   "web_user": "",
   "web_password": "",

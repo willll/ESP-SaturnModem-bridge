@@ -247,6 +247,13 @@ carries 48V plus a 90V ring signal.
 - **Name on your network:** `hostname` in `data/config.json` (optional, 1–32 letters, digits or `-`) is the name
   the bridge gives your router, shown in its list of devices. Without it, the bridge shows up as `espressif`. The
   setup page keeps it when you change networks.
+- **IP address:** automatic (DHCP) by default. For a fixed one, choose **Manual** under **IP address** on the Wi-Fi tab,
+  which starts from the current settings, or fill in `ip_address`, `netmask`, `gateway` and `dns_server` in
+  `data/config.json`. Pick an address outside your router's DHCP range: the bridge doesn't check whether another
+  device uses it. If the bridge can't be reached afterwards, hold **BOOT** for 3 seconds and change it on the setup
+  page. Joining a different Wi-Fi network from the setup page goes back to DHCP.
+- **IPv4 only:** the Saturn, the games' packet format and the match server have no IPv6, so the bridge needs an IPv4
+  address. A network that offers both works.
 - **DNS override:** `dns_override` in `data/config.json` (optional) sends names the Saturn looks up to addresses
   you choose, during internet calls only: `"dns_override": ["www.sega.com=192.168.1.50"]`, one `"name=address"` per
   entry, up to 8. Use it to point a game's old server at a new one, such as the NetLink lobby pages that

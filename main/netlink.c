@@ -460,19 +460,38 @@ bool dns_query_name(const uint8_t *q, size_t n, char *out, size_t size)
     return i < n && o;
 }
 
+static bool ip4_parse(const char *s, uint8_t ip[4])
+{
+    unsigned a[4];
+    int used = 0;
+    if (strspn(s, "0123456789.") != strlen(s) ||
+        sscanf(s, "%3u.%3u.%3u.%3u%n", &a[0], &a[1], &a[2], &a[3], &used) != 4 || s[used] ||
+        (a[0] | a[1] | a[2] | a[3]) > 255)
+        return false;
+    for (int i = 0; i < 4; i++) ip[i] = a[i];
+    return true;
+}
+
+bool static_ip_parse(const char s[4][16], uint8_t out[4][4])
+{
+    uint32_t v[4];
+    for (int i = 0; i < 4; i++) {
+        if (!ip4_parse(s[i], out[i])) return false;
+        v[i] = (uint32_t)out[i][0] << 24 | out[i][1] << 16 | out[i][2] << 8 | out[i][3];
+        if (i != 1 && (!out[i][0] || out[i][0] == 127 || out[i][0] > 223)) return false;  // not a host's address
+    }
+    uint32_t mask = v[1], hosts = ~mask;
+    if (!mask || (hosts & (hosts + 1)) || (v[0] ^ v[2]) & mask || v[0] == v[2]) return false;
+    return (v[0] & hosts) && (v[0] & hosts) != hosts && (v[2] & hosts) && (v[2] & hosts) != hosts;
+}
+
 bool dns_override_parse(const char *s, struct dns_override *o)
 {
     const char *eq = strchr(s, '=');
     size_t len = eq ? (size_t)(eq - s) : 0;
-    unsigned a[4];
-    int used = 0;
-    if (!len || len >= sizeof(o->name) || strcspn(s, " ,") < len || strspn(eq + 1, "0123456789.") != strlen(eq + 1) ||
-        sscanf(eq + 1, "%3u.%3u.%3u.%3u%n", &a[0], &a[1], &a[2], &a[3], &used) != 4 || eq[1 + used] ||
-        (a[0] | a[1] | a[2] | a[3]) > 255)
-        return false;
+    if (!len || len >= sizeof(o->name) || strcspn(s, " ,") < len || !ip4_parse(eq + 1, o->ip)) return false;
     memcpy(o->name, s, len);
     o->name[len] = 0;
-    for (int i = 0; i < 4; i++) o->ip[i] = a[i];
     return true;
 }
 

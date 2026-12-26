@@ -112,6 +112,7 @@ they are if you don't need them:
 | Setting | Purpose |
 |---------|---------|
 | `wifi_ssid`, `wifi_password` | Your 2.4 GHz network |
+| `ip_address`, `netmask`, `gateway`, `dns_server` | A fixed IPv4 address: fill in all four. Leave `ip_address` empty for DHCP. Also on the Wi-Fi tab of the bridge's page |
 | `hostname` | The bridge's name in your router's device list |
 | `web_user`, `web_password` | Login for the bridge's page on your network. Empty: any user name, with the setup password |
 | `netlink_zone` | Address of a [netlink-zone](https://github.com/willll/netlink-zone) server, for its game lobby. Also on the Bridge tab of the bridge's page |
