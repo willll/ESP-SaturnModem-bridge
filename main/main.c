@@ -238,13 +238,14 @@ static void escape_and_hang_up(void)
         recording = false;
     }
     // Out of whatever state the modem is in: DLE ETX ends voice transmit (the dial tone, left playing if the
-    // bridge restarted), DTR off hangs up from data or voice mode (&D2), and +++ is the fallback.
+    // bridge restarted), DTR off should hang up (&D2), and +++ does when the modem ignores DTR, as the RD02-D400 did
+    // in a game call: never turn the escape off (ATS2=128), or only the Saturn can end the call.
     tx("\x10\x03", 2);
     cdc_acm_host_set_control_line_state(modem, false, true);
-    vTaskDelay(pdMS_TO_TICKS(1000));  // also the quiet second +++ needs
+    vTaskDelay(pdMS_TO_TICKS(1200));  // also the quiet second +++ needs, with a margin
     cdc_acm_host_set_control_line_state(modem, true, true);
     tx("+++", 3);
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    vTaskDelay(pdMS_TO_TICKS(1200));
     at("ATH0", 3000);
     gpio_set_level(LED_LINE, 0);
 }
@@ -572,7 +573,8 @@ static void nl_exchange(int s, const struct sockaddr_in *peer)
 
     memset(&t, 0, sizeof(t));
     long next_seq = 0;
-    TickType_t last_ping = 0, last_heard = xTaskGetTickCount();
+    TickType_t last_ping = 0, last_heard = xTaskGetTickCount(), last_tx = last_heard;
+    unsigned escape = 0;
     while (!hung_up()) {
         size_t n = xStreamBufferReceive(rx_buf, in, sizeof(in), pdMS_TO_TICKS(10));  // one tick; less rounds to 0
         if (n) {
@@ -590,7 +592,11 @@ static void nl_exchange(int s, const struct sockaddr_in *peer)
             last_heard = xTaskGetTickCount();
             if (len == 10 && !memcmp(pkt, "PING_SHIRO", 10)) sendto(s, "PONG_SHIRO", 10, 0, to, sizeof(*peer));
             else if (len == 10 && (!memcmp(pkt, "PONG_SHIRO", 10) || !memcmp(pkt, "OPEN_SHIRO", 10))) continue;
-            else if ((n = nl_unpack(pkt, len, &next_seq, out))) tx(out, n);
+            else if ((n = nl_unpack(pkt, len, &next_seq, out))) {
+                // half the 1 s of silence the modem wants around +++ (S12)
+                n = escape_filter(&escape, xTaskGetTickCount() - last_tx >= pdMS_TO_TICKS(500), out, n);
+                if (n) tx(out, n), last_tx = xTaskGetTickCount();
+            }
         }
         if (xTaskGetTickCount() - last_ping >= pdMS_TO_TICKS(1000)) {
             sendto(s, "PING_SHIRO", 10, 0, to, sizeof(*peer));
@@ -610,9 +616,6 @@ static void serve_netlink(const struct dial *d)
 {
     struct sockaddr_in peer;
     // netlink.py modem settings: no auto-retrain, no compression, error correction fallback, DCD/DTR
-    // S2 over 127 turns the +++ escape off, or the opponent could send +++ and then commands to our modem. Hanging up
-    // uses DTR (&D2). modem_reset's &F0 puts S2 back after the call.
-    if (!at("ATS2=128", 3000)) ESP_LOGW(TAG, "The modem keeps its +++ escape: an opponent could send it commands");
     if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
         if (d->mode == DIAL_RELAY) {
             int s = game_socket(0);

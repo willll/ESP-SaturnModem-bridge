@@ -151,6 +151,17 @@ int main(void)
     assert(nc == strlen(NO_CARRIER) && no_carrier(nc, (const uint8_t *)"x", 1) == nc);
     assert(no_carrier(0, (const uint8_t *)"NO CARGO", 8) < strlen(NO_CARRIER));
 
+    // The opponent's "+++" after a pause never reaches the modem whole, in one packet or several
+    unsigned esc = 0;
+    uint8_t e[16];
+#define ESC(paused, s) (memcpy(e, s, strlen(s)), escape_filter(&esc, paused, e, strlen(s)))
+    assert(ESC(true, "+++") == 2 && ESC(false, "+") == 0 && ESC(false, "++") == 0);
+    assert(ESC(false, "x") == 1 && ESC(true, "+") == 1 && ESC(false, "+") == 1 && ESC(false, "+") == 0);
+    assert(ESC(false, "x") == 1 && ESC(true, "+") == 1 && ESC(true, "+") == 1 && ESC(true, "+") == 0);  // spaced out
+    assert(ESC(false, "ATH0") == 4 && !memcmp(e, "ATH0", 4) && ESC(false, "+++") == 3);  // no pause: just data
+    assert(ESC(true, "++++x+++") == 6 && !memcmp(e, "++x+++", 6));
+    assert(ESC(true, "a+++") == 4 && ESC(true, "++") == 2 && ESC(true, "") == 0 && ESC(false, "++") == 0);
+
     // Setup page form values
     char f1[] = "My+Net%21%22%5c", f2[] = "%zz", f3[] = "ab%4", f4[] = "%00";
     assert(url_decode(f1) && !strcmp(f1, "My Net!\"\\"));

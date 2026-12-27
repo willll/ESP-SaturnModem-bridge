@@ -160,6 +160,23 @@ size_t no_carrier(size_t matched, const uint8_t *data, size_t n)
     return matched;
 }
 
+size_t escape_filter(unsigned *state, bool paused, uint8_t *data, size_t n)
+{
+    size_t out = 0;
+    // How many "+" came since a pause; 3: other data came too, so it's no escape until the next pause. The count
+    // survives a pause: the modem also takes "+" one by one, up to 1 s apart.
+    if (paused && *state == 3) *state = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (*state < 3) {
+            if (data[i] != '+') *state = 3;
+            else if (*state == 2) continue;
+            else ++*state;
+        }
+        data[out++] = data[i];
+    }
+    return out;
+}
+
 bool stun_parse(const uint8_t *b, size_t n, const uint8_t txid[12], uint8_t ip[4], uint16_t *port)
 {
     static const uint8_t cookie[4] = {0x21, 0x12, 0xA4, 0x42};

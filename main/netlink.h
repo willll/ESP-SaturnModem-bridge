@@ -77,6 +77,10 @@ const char *url_redirect_find(const struct url_redirect *r, int n, const char *h
 // Finds the modem's hang-up message in a byte stream: returns how many of its characters match so far, to pass in
 // with the next bytes. Stays at strlen(NO_CARRIER) once found.
 size_t no_carrier(size_t matched, const uint8_t *data, size_t n);
+// Keeps an opponent from sending our modem its escape, "+++" alone after a pause, and then commands: drops the third
+// "+" of a burst that holds nothing else. paused: this data comes after a pause. state: 0 at first, kept between calls.
+// Works in place and returns the new length.
+size_t escape_filter(unsigned *state, bool paused, uint8_t *data, size_t n);
 
 // Recording of a call: records of time (us), direction (0 from the Saturn, 1 to it), length and bytes.
 // Appends one to buf and returns the new length, or used unchanged if it doesn't fit in cap.
