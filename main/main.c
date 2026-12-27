@@ -265,7 +265,8 @@ static void modem_reset(void)
 static char zone_url[128];
 
 // Every number dialed asks NetLink Zone first: a game ID it gave out makes the call a game it relays ("relay
-// <port> <token>"); anything else (404, no zone) leaves the call to dial_parse: PPP or a direct game code.
+// <port> <token>", with " ring" for the 0 of a Saturn started by its Wait link); anything else (404, no zone) leaves
+// the call to dial_parse: PPP or a direct game code.
 static void zone_dial(const char *number, struct dial *d)
 {
     char url[192], body[64];
@@ -326,7 +327,7 @@ static TickType_t wait_for_dial(struct dial *d)
             ESP_LOGI(TAG, "Saturn dialed %s (mode %d)", number, d->mode);
             strcpy(last_number, number);
             set_line("Saturn dialed %s", number);
-            if (zone_url[0] && strspn(number, "0123456789") == n && strcmp(number, "0") && strcmp(number, "00"))
+            if (zone_url[0] && strspn(number, "0123456789") == n)
                 zone_dial(number, d);
             if (d->mode != DIAL_IGNORE) break;
             n = 0;  // e.g. *70: keep the dial tone for the real number
@@ -539,10 +540,11 @@ static bool nl_relay(const struct dial *d, int s, struct sockaddr_in *relay)
     relay->sin_port = htons(d->relay_port);
     freeaddrinfo(res);
     int len = snprintf(hello, sizeof(hello), "HELLO %s", d->token);
-    ESP_LOGI(TAG, "Waiting up to 2 min for the opponent on the NetLink Zone relay");
+    int minutes = d->ring ? 10 : 2;  // one who waits: as long as the zone keeps a game open
+    ESP_LOGI(TAG, "Waiting up to %d min for the opponent on the NetLink Zone relay", minutes);
     set_line("game call, waiting for the opponent on NetLink Zone");
     TickType_t start = xTaskGetTickCount(), last = start - pdMS_TO_TICKS(1000);
-    while (!hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(120000)) {
+    while (!hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(minutes * 60000)) {
         if (xTaskGetTickCount() - last >= pdMS_TO_TICKS(1000)) {
             sendto(s, hello, len, 0, (struct sockaddr *)relay, sizeof(*relay));
             last = xTaskGetTickCount();
@@ -612,6 +614,28 @@ static void nl_exchange(int s, const struct sockaddr_in *peer)
     set_line("game call ended");
 }
 
+// The Saturn called us to wait (NetLink Zone's Wait link): its game takes what comes over the line for its modem's words.
+// It answers RING with ATA, and CONNECT starts the call. Up to 25 s: the opponent's bridge gives up after 30 s of silence.
+static bool nl_ring(void)
+{
+    size_t matched = 0;
+    for (int i = 0; i < 5 && !hung_up(); i++) {
+        tx("\r\nRING\r\n", 8);
+        TickType_t start = xTaskGetTickCount();
+        while (!hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(5000)) {
+            uint8_t c;
+            if (!xStreamBufferReceive(rx_buf, &c, 1, pdMS_TO_TICKS(100)) || !ata_seen(&matched, &c, 1)) continue;
+            vTaskDelay(pdMS_TO_TICKS(500));  // the game starts to listen for CONNECT
+            tx("\r\nCONNECT 14400\r\n", 17);
+            ESP_LOGI(TAG, "The Saturn answered the ring");
+            return true;
+        }
+    }
+    ESP_LOGW(TAG, "The Saturn didn't answer the ring");
+    set_line("the Saturn didn't answer the ring");
+    return false;
+}
+
 static void serve_netlink(const struct dial *d)
 {
     struct sockaddr_in peer;
@@ -619,7 +643,7 @@ static void serve_netlink(const struct dial *d)
     if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
         if (d->mode == DIAL_RELAY) {
             int s = game_socket(0);
-            if (nl_relay(d, s, &peer)) nl_exchange(s, &peer);
+            if (nl_relay(d, s, &peer) && (!d->ring || nl_ring())) nl_exchange(s, &peer);
             else close(s);
         } else if (nl_handshake(d, &peer)) {
             nl_exchange(game_socket(d->mode == DIAL_WAIT ? 20001 : 20002), &peer);

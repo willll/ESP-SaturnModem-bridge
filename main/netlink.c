@@ -57,11 +57,13 @@ bool relay_parse(const char *body, struct dial *d)
     unsigned port;
     char token[sizeof(d->token)];
     int end = 0;
-    if (sscanf(body, "relay %u %32[0-9a-f]%n", &port, token, &end) != 2 || body[end] || !port || port > 65535)
-        return false;
+    if (sscanf(body, "relay %u %32[0-9a-f]%n", &port, token, &end) != 2 || !port || port > 65535) return false;
+    bool ring = !strcmp(body + end, " ring");
+    if (body[end] && !ring) return false;
     d->mode = DIAL_RELAY;
     d->relay_port = port;
     strcpy(d->token, token);
+    d->ring = ring;
     return true;
 }
 
@@ -158,6 +160,16 @@ size_t no_carrier(size_t matched, const uint8_t *data, size_t n)
     for (size_t i = 0; i < n && matched < strlen(NO_CARRIER); i++)
         matched = data[i] == NO_CARRIER[matched] ? matched + 1 : data[i] == 'N';
     return matched;
+}
+
+bool ata_seen(size_t *matched, const uint8_t *data, size_t n)
+{
+    static const char ata[] = "ata\r";
+    for (size_t i = 0; i < n && *matched < 4; i++) {
+        if (data[i] == ata[*matched]) ++*matched;
+        else *matched = data[i] == 'a' ? 1 : *matched == 3 && data[i] == 't' ? 2 : 0;  // "atata": the end may start it
+    }
+    return *matched == 4;
 }
 
 size_t escape_filter(unsigned *state, bool paused, uint8_t *data, size_t n)

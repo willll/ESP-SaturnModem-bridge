@@ -46,6 +46,9 @@ int main(void)
                !strcmp(rl.token, "0123456789abcdef"));
         rl.mode = DIAL_PPP;
         assert(!relay_parse("", &rl) && !relay_parse("relay 0 ab", &rl) && !relay_parse("relay 70000 ab", &rl));
+        assert(!rl.ring && relay_parse("relay 20000 0123456789abcdef ring", &rl) && rl.ring);
+        assert(!strcmp(rl.token, "0123456789abcdef") && !relay_parse("relay 20000 ab ringx", &rl));
+        rl = dial_parse("5551234");
         assert(!relay_parse("relay 20000 ab cd", &rl) && !relay_parse("relay 20000 AB\"", &rl) && rl.mode == DIAL_PPP);
         assert(!relay_parse("relay 20000 0123456789abcdef0123456789abcdef0", &rl));  // token too long
         char host[16];
@@ -154,6 +157,11 @@ int main(void)
     // The opponent's "+++" after a pause never reaches the modem whole, in one packet or several
     unsigned esc = 0;
     uint8_t e[16];
+#define ATA(s) ata_seen(&am, (const uint8_t *)s, strlen(s))
+    size_t am = 0;
+    assert(!ATA("at\rat") && !ATA("a") && ATA("\r") && ATA(""));
+    am = 0;
+    assert(!ATA("aatata") && ATA("\rx"));
 #define ESC(paused, s) (memcpy(e, s, strlen(s)), escape_filter(&esc, paused, e, strlen(s)))
     assert(ESC(true, "+++") == 2 && ESC(false, "+") == 0 && ESC(false, "++") == 0);
     assert(ESC(false, "x") == 1 && ESC(true, "+") == 1 && ESC(false, "+") == 1 && ESC(false, "+") == 0);

@@ -13,9 +13,10 @@ struct dial {
     char game[3];   // matchmaking game id: DIAL_MATCH, and DIAL_WAIT from #0XX# (empty for 0 / 00)
     uint16_t relay_port;  // DIAL_RELAY: NetLink Zone's game relay (UDP, on the zone's host) and our call's token
     char token[33];
+    bool ring;  // DIAL_RELAY: the Saturn called to wait, and must hear RING once the opponent is there
 };
 struct dial dial_parse(const char *number);
-// NetLink Zone's answer for a game call, "relay <port> <token>": makes d a DIAL_RELAY; false if it isn't one.
+// NetLink Zone's answer for a game call, "relay <port> <token>[ ring]": makes d a DIAL_RELAY; false if it isn't one.
 bool relay_parse(const char *body, struct dial *d);
 // The host of "http://host[:port][/...]" into out; false if it doesn't fit or there is none.
 bool url_host(const char *url, char *out, size_t size);
@@ -77,6 +78,8 @@ const char *url_redirect_find(const struct url_redirect *r, int n, const char *h
 // Finds the modem's hang-up message in a byte stream: returns how many of its characters match so far, to pass in
 // with the next bytes. Stays at strlen(NO_CARRIER) once found.
 size_t no_carrier(size_t matched, const uint8_t *data, size_t n);
+// The same for the "ata\r" with which the Saturn's game answers a RING: true once it came whole.
+bool ata_seen(size_t *matched, const uint8_t *data, size_t n);
 // Keeps an opponent from sending our modem its escape, "+++" alone after a pause, and then commands: drops the third
 // "+" of a burst that holds nothing else. paused: this data comes after a pause. state: 0 at first, kept between calls.
 // Works in place and returns the new length.

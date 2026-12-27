@@ -282,7 +282,7 @@ carries 48V plus a 90V ring signal.
 |------|--------------|
 | A game ID from NetLink Zone, with `netlink_zone` set | NetLink game, relayed by the zone (see below) |
 | Any normal number, e.g. `5551234` | Internet via PPP (NetLink browser). Use any username and password |
-| `0` or `00` | NetLink game: wait for a direct call |
+| `0` or `00` | NetLink game: wait for a direct call, or for a NetLink Zone game (see below) |
 | `#0XX#` | NetLink game: wait for a direct call, and register on the match server for game `XX` |
 | `#NXX#` (N = 1–9) | NetLink game: ask the match server for a player waiting on game `XX` |
 | `#a*b*c*d#` or `#aaabbbcccddd#` | NetLink game: call the opponent at IP address a.b.c.d |
@@ -294,13 +294,13 @@ DreamPi.
 - **Direct calls:** the waiting player's router must forward **TCP 65432** and **UDP 20001** to the ESP32's LAN IP.
   Give the ESP32 a fixed DHCP reservation so the forward keeps working. The caller dials the waiting player's
   public IP.
-- **NetLink Zone games:** with `netlink_zone` set, every all-digit number the Saturn dials (but `0` and `00`)
-  goes to the zone first. One player picks **Open a game** on the lobby page and gets a game ID, say `4821`;
-  the other picks that game in the lobby. Both press **Start**, then **Dial** on the game's Dial An Opponent
-  screen: the zone knows which game's page each bridge opened, so any short number works. Type one digit (not
-  `0`) the first time, which the game then remembers, or type `4821`, which always works. Each bridge answers its Saturn and sends the game to the zone, which pairs the two
-  calls and passes the data between them: neither player needs a port forward, only the zone's server (UDP
-  20000). Any other number, or no answer from the zone within 3 s, goes on as the table says.
+- **NetLink Zone games:** with `netlink_zone` set, every all-digit number the Saturn dials goes to the zone first. One
+  player dials: **Dial** in the chat, or on the page of a game opened in the lobby, with any short number (type one
+  digit but `0` the first time; the game remembers it). The other waits: in Daytona a real Saturn does so with
+  **Wait, on a real Saturn** on the lobby page, whose game calls `0`. The bridge then keeps the Saturn on the line, up to
+  10 minutes, and sends it `RING` and `CONNECT` when the opponent dials. Two real Saturns have raced this way.
+  Each bridge sends the game to the zone, which passes the data between them: neither player needs a port forward, only
+  the zone's server (UDP 20000). Any other number, or no answer from the zone within 3 s, goes on as the table says.
   The game data isn't encrypted: [the options, compared](encryption.md).
 - **Matchmaking:** uses NetLink Revival's server (saturn.dreampipe.net) and Google's STUN server to find each
   player's public address. Usually no port forwarding is needed, but it can fail behind strict (symmetric) NATs,
