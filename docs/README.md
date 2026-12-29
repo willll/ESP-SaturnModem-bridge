@@ -6,6 +6,8 @@ the RD02-D400 modem, and the line voltage inducer from
 change: a cut trace and a 2-wire lead out to the board. Its own RJ11 jack is the only one, and the Saturn plugs
 into it with a phone cord.
 
+What is inside the Saturn's own modem: [US NetLink](modem-us.md), [Japanese modem](modem-japan.md).
+
 ## Schematic
 
 ![Schematic](schematic.svg)
