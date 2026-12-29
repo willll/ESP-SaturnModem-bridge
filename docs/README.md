@@ -291,6 +291,9 @@ carries 48V plus a 90V ring signal.
 | `*70` | Ignored (call-waiting prefix). The dial tone keeps going for the real number |
 | Other `#…#` numbers (XBAND) | Not supported, not answered |
 
+With `netlink_zone` set, `#0XX#` and `#NXX#` go to the zone, which joins the two players, and never to the public match
+server. If the zone doesn't answer, the call isn't answered either.
+
 NetLink games use the NetLink Revival protocol, so the opponent can be another one of these bridges or a
 DreamPi.
 - **Direct calls:** the waiting player's router must forward **TCP 65432** and **UDP 20001** to the ESP32's LAN IP.

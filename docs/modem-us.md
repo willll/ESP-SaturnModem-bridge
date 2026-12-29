@@ -62,8 +62,17 @@ The discs of the ten Japanese SegaNet games look for the Japanese modem. Read fr
    network part is skipped.
 2. The network program then looks for an Atmel flash memory in the modem (maker `0x1F`, chip `0xD5`) to keep its settings.
 
-The visible chips here are ordinary logic, with no custom Sega chip and no flash memory, so nothing on this board looks
-made to pass either check. What it really answers at `0x25885029` has not been measured.
+This modem passes neither: it has no flash memory, and its answer at `0x25885029` is `0xFF`, measured on a Saturn with
+[a small test program](../tools/modem-id/src/main.cxx):
+
+| Address | Modem off (as the games read it) | Modem switched on |
+|---|---|---|
+| `0x25895001` to `0x2589501D`, every 4 bytes: the serial port | all `FF` | `7A 00 01 00 00 60 30 22` |
+| `0x25885001` to `0x2588501D` | all `FF` | the same 8 values: the serial port again |
+| `0x25885021` to `0x2588503D`, with the ID at `0x25885029` | all `FF` | all `FF` |
+
+The console switches the modem on with its command `0x0A` and off with `0x0B`. US games do that before they use the
+modem; the Japanese discs read the ID without it.
 
 Making this board pass would take added logic that answers `0x11` at that address, and most likely a flash memory wired
 as on the [Japanese modem](modem-japan.md). Changing the disc's software is simpler.

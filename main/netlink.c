@@ -52,6 +52,15 @@ struct dial dial_parse(const char *s)
     return d;
 }
 
+bool zone_number(const char *s, char out[32])
+{
+    size_t n = strlen(s), digits = strspn(s, "0123456789");
+    if (n && digits == n && n < 32) strcpy(out, s);
+    else if (n == 5 && s[0] == '#' && strspn(s + 1, "0123456789") == 3 && s[4] == '#') sprintf(out, "%%23%.3s%%23", s + 1);
+    else return false;
+    return true;
+}
+
 bool relay_parse(const char *body, struct dial *d)
 {
     unsigned port;

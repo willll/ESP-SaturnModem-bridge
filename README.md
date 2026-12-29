@@ -132,6 +132,7 @@ Plug the Saturn into the modem's RJ11 jack and dial. The yellow LED lights when 
 | `#NXX#` (N = 1–9) | Game: find a waiting player on game `XX` |
 | `#a*b*c*d#` | Game: call the player at IP address a.b.c.d |
 
+With a NetLink Zone server set, `#0XX#` and `#NXX#` go to the zone, and never to the match server.
 XBAND numbers are not supported. Direct calls need port forwarding on the waiting player's side:
 see [Dialing from the Saturn](docs/README.md#dialing-from-the-saturn).
 

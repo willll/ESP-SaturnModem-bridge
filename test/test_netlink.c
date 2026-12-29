@@ -28,6 +28,11 @@ int main(void)
     assert(dial_parse("0").mode == DIAL_WAIT);
     assert(dial_parse("00").mode == DIAL_WAIT);
     assert(dial_parse("#012#").mode == DIAL_WAIT);
+    char z[32];
+    assert(zone_number("0", z) && !strcmp(z, "0") && zone_number("7194", z) && !strcmp(z, "7194"));
+    assert(zone_number("#081#", z) && !strcmp(z, "%23081%23") && zone_number("#181#", z) && !strcmp(z, "%23181%23"));
+    assert(!zone_number("", z) && !zone_number("#192*168*1*20#", z) && !zone_number("#192168001020#", z));
+    assert(!zone_number("*70", z) && !zone_number("#1*1#", z) && !zone_number("1234567890123456789012345678901234", z));
     assert(dial_parse("*70").mode == DIAL_IGNORE);
     ip_is("#192*168*1*20#", 192, 168, 1, 20);
     ip_is("#192168001020#", 192, 168, 1, 20);

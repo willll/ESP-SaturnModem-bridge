@@ -16,6 +16,8 @@ struct dial {
     bool ring;  // DIAL_RELAY: the Saturn called to wait, and must hear RING once the opponent is there
 };
 struct dial dial_parse(const char *number);
+// The number as the NetLink Zone is asked for it (URL form): plain digits, or a patched disc's #0XX# or #NXX#. Else false.
+bool zone_number(const char *s, char out[32]);
 // NetLink Zone's answer for a game call, "relay <port> <token>[ ring]": makes d a DIAL_RELAY; false if it isn't one.
 bool relay_parse(const char *body, struct dial *d);
 // The host of "http://host[:port][/...]" into out; false if it doesn't fit or there is none.

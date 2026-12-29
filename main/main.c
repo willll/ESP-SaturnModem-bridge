@@ -266,11 +266,12 @@ static char zone_url[128];
 
 // Every number dialed asks NetLink Zone first: a game ID it gave out makes the call a game it relays ("relay
 // <port> <token>", with " ring" for the 0 of a Saturn started by its Wait link); anything else (404, no zone) leaves
-// the call to dial_parse: PPP or a direct game code.
+// the call to dial_parse: PPP or a direct game code. A patched disc's #0XX# or #NXX# is only for the zone.
 static void zone_dial(const char *number, struct dial *d)
 {
-    char url[192], body[64];
-    snprintf(url, sizeof(url), "%s/netlink/dial?number=%s", zone_url, number);
+    char url[192], body[64], asked[32];
+    if (!zone_number(number, asked)) return;
+    snprintf(url, sizeof(url), "%s/netlink/dial?number=%s", zone_url, asked);
     esp_http_client_config_t cfg = {.url = url, .timeout_ms = 3000};
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     int n = -1;
@@ -284,6 +285,7 @@ static void zone_dial(const char *number, struct dial *d)
         set_line("NetLink Zone game %s", number);
     } else {
         ESP_LOGI(TAG, "NetLink Zone: %s is not a game", number);
+        if (asked[0] == '%') d->mode = DIAL_UNSUPPORTED;  // a disc's code is for the zone, not for the public match server
     }
 }
 
@@ -327,8 +329,7 @@ static TickType_t wait_for_dial(struct dial *d)
             ESP_LOGI(TAG, "Saturn dialed %s (mode %d)", number, d->mode);
             strcpy(last_number, number);
             set_line("Saturn dialed %s", number);
-            if (zone_url[0] && strspn(number, "0123456789") == n)
-                zone_dial(number, d);
+            if (zone_url[0]) zone_dial(number, d);
             if (d->mode != DIAL_IGNORE) break;
             n = 0;  // e.g. *70: keep the dial tone for the real number
         }
