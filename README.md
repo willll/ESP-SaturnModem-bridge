@@ -130,6 +130,7 @@ Plug the Saturn into the modem's RJ11 jack and dial. The yellow LED lights when 
 | `0` or `00` | Game: wait for a direct call, or for a NetLink Zone game |
 | `#0XX#` | Game: wait for a player on game `XX`, listed on the match server |
 | `#NXX#` (N = 1–9) | Game: find a waiting player on game `XX` |
+| `000XX` | Game `XX` on NetLink Zone, from a disc patched to take any player name: the zone finds the opponent |
 | `#a*b*c*d#` | Game: call the player at IP address a.b.c.d |
 
 With a NetLink Zone server set, `#0XX#` and `#NXX#` go to the zone, and never to the match server.

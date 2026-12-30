@@ -287,6 +287,7 @@ carries 48V plus a 90V ring signal.
 | `0` or `00` | NetLink game: wait for a direct call, or for a NetLink Zone game (see below) |
 | `#0XX#` | NetLink game: wait for a direct call, and register on the match server for game `XX` |
 | `#NXX#` (N = 1–9) | NetLink game: ask the match server for a player waiting on game `XX` |
+| `000XX`, with `netlink_zone` set | NetLink game `XX`, from a disc patched to take any player name. The zone finds the opponent; the bridge then sends `RING` to one player and `DIAL` to the other, which makes that one the caller |
 | `#a*b*c*d#` or `#aaabbbcccddd#` | NetLink game: call the opponent at IP address a.b.c.d |
 | `*70` | Ignored (call-waiting prefix). The dial tone keeps going for the real number |
 | Other `#…#` numbers (XBAND) | Not supported, not answered |

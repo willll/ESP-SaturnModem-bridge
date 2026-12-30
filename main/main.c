@@ -528,8 +528,9 @@ static int game_socket(uint16_t port)
 }
 
 // NetLink Zone's relay: "HELLO <token>" every second until it answers "MATCH", once the other player's call is
-// there too. Then the relay is the opponent: it forwards our datagrams, from the same socket, to the other side.
-static bool nl_relay(const struct dial *d, int s, struct sockaddr_in *relay)
+// there too ("MATCH CALL": the Saturn must be told to be the caller, see nl_ring). Then the relay is the opponent: it
+// forwards our datagrams, from the same socket, to the other side.
+static bool nl_relay(const struct dial *d, int s, struct sockaddr_in *relay, bool *call)
 {
     char host[64], hello[48], buf[16];
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM}, *res = NULL;
@@ -553,9 +554,10 @@ static bool nl_relay(const struct dial *d, int s, struct sockaddr_in *relay)
         struct sockaddr_in from;
         socklen_t from_len = sizeof(from);
         int n = recvfrom(s, buf, sizeof(buf), MSG_DONTWAIT, (struct sockaddr *)&from, &from_len);
-        if (n == 5 && !memcmp(buf, "MATCH", 5) && from.sin_addr.s_addr == relay->sin_addr.s_addr &&
+        if ((n == 5 || n == 10) && !memcmp(buf, "MATCH CALL", n) && from.sin_addr.s_addr == relay->sin_addr.s_addr &&
             from.sin_port == relay->sin_port) {
             ESP_LOGI(TAG, "Opponent found");
+            *call = n == 10;
             opponent = *relay, set_line("game call through NetLink Zone");
             return true;
         }
@@ -616,12 +618,13 @@ static void nl_exchange(int s, const struct sockaddr_in *peer)
 }
 
 // The Saturn called us to wait (NetLink Zone's Wait link): its game takes what comes over the line for its modem's words.
-// It answers RING with ATA, and CONNECT starts the call. Up to 25 s: the opponent's bridge gives up after 30 s of silence.
-static bool nl_ring(void)
+// It answers RING with ATA, and CONNECT starts the call. A disc patched to take any player name also knows DIAL: a ring that
+// makes it the caller. Up to 25 s: the opponent's bridge gives up after 30 s of silence.
+static bool nl_ring(bool call)
 {
     size_t matched = 0;
     for (int i = 0; i < 5 && !hung_up(); i++) {
-        tx("\r\nRING\r\n", 8);
+        tx(call ? "\r\nDIAL\r\n" : "\r\nRING\r\n", 8);
         TickType_t start = xTaskGetTickCount();
         while (!hung_up() && xTaskGetTickCount() - start < pdMS_TO_TICKS(5000)) {
             uint8_t c;
@@ -644,7 +647,8 @@ static void serve_netlink(const struct dial *d)
     if (at("AT%E0\\V1", 3000) && at("AT%C0\\N3", 3000) && at("AT&C1&D2", 3000) && answer(false)) {
         if (d->mode == DIAL_RELAY) {
             int s = game_socket(0);
-            if (nl_relay(d, s, &peer) && (!d->ring || nl_ring())) nl_exchange(s, &peer);
+            bool call;
+            if (nl_relay(d, s, &peer, &call) && (!d->ring || nl_ring(call))) nl_exchange(s, &peer);
             else close(s);
         } else if (nl_handshake(d, &peer)) {
             nl_exchange(game_socket(d->mode == DIAL_WAIT ? 20001 : 20002), &peer);
