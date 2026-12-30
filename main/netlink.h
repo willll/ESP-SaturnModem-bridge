@@ -42,6 +42,8 @@ int json_get_strings(const char *json, const char *key, char *out, size_t size, 
 void json_put_strings(FILE *f, const char *key, const char *items, size_t size, int n, const char *end);
 // True for a DHCP hostname the router accepts: 1-32 letters, digits or '-', not starting or ending with '-'.
 bool hostname_ok(const char *s);
+// True for a player name NetLink Zone's lobby takes: 1-16 letters, digits, '-' or '_'.
+bool player_ok(const char *s);
 // Manual IP settings as text, a.b.c.d each: address, netmask, gateway, DNS server. Into out; false if one is malformed
 // or the bridge couldn't be reached with them (bad netmask, gateway outside the network, network or broadcast address).
 bool static_ip_parse(const char s[4][16], uint8_t out[4][4]);

@@ -308,6 +308,10 @@ DreamPi.
   Each bridge sends the game to the zone, which passes the data between them: neither player needs a port forward, only
   the zone's server (UDP 20000). Any other number, or no answer from the zone within 3 s, goes on as the table says.
   The game data isn't encrypted: [the options, compared](encryption.md).
+- **Zone lobby, for discs patched to take any player name (`000XX`):** the Call tab's **Lobby** link opens the zone's list
+  of players, where you can pick your opponent. Set your name on the Bridge tab, or as `player` in `data/config.json`. The
+  link holds a random key, new at each start, that stands for this bridge: don't share it. The bridge sends the name and
+  the key to the zone with every number it asks the zone about.
 - **Matchmaking:** uses NetLink Revival's server (saturn.dreampipe.net) and Google's STUN server to find each
   player's public address. Usually no port forwarding is needed, but it can fail behind strict (symmetric) NATs,
   such as some mobile or carrier-grade connections. Both players must dial the same game id `XX`.

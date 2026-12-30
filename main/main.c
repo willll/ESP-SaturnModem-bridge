@@ -263,15 +263,18 @@ static void modem_reset(void)
 
 // Optional "netlink_zone" in config.json: the NetLink Zone server, e.g. http://192.168.1.50:8080
 static char zone_url[128];
+static char player[17];  // optional "player" in config.json: the name in the zone's lobby
+// Tells the zone which calls and lobby page are this bridge's. New at each start, so there is nothing to store.
+static char zone_key[17];
 
 // Every number dialed asks NetLink Zone first: a game ID it gave out makes the call a game it relays ("relay
 // <port> <token>", with " ring" for the 0 of a Saturn started by its Wait link); anything else (404, no zone) leaves
 // the call to dial_parse: PPP or a direct game code. A patched disc's #0XX# or #NXX# is only for the zone.
 static void zone_dial(const char *number, struct dial *d)
 {
-    char url[192], body[64], asked[32];
+    char url[256], body[64], asked[32];
     if (!zone_number(number, asked)) return;
-    snprintf(url, sizeof(url), "%s/netlink/dial?number=%s", zone_url, asked);
+    snprintf(url, sizeof(url), "%s/netlink/dial?number=%s&key=%s&name=%s", zone_url, asked, zone_key, player);
     esp_http_client_config_t cfg = {.url = url, .timeout_ms = 3000};
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     int n = -1;
@@ -810,6 +813,10 @@ static bool load_config(wifi_config_t *w)
     json_get(json, "web_user", web_user, sizeof(web_user));
     if (json_get(json, "netlink_zone", zone, sizeof(zone)) && !zone_url_parse(zone, zone_url, sizeof(zone_url)))
         ESP_LOGW(TAG, "Ignoring netlink_zone '%s': use http://host[:port]", zone);
+    if (json_get(json, "player", player, sizeof(player)) && player[0] && !player_ok(player)) {
+        ESP_LOGW(TAG, "Ignoring player '%s': use 1-16 letters, digits, '-' or '_'", player);
+        player[0] = 0;
+    }
     json_get(json, "web_password", web_pass, sizeof(web_pass));
     for (int i = 0; i < 4; i++)
         if (!json_get(json, ip_keys[i], ip_text[i], sizeof(ip_text[i]))) ip_text[i][0] = 0;
@@ -890,6 +897,8 @@ static esp_err_t page_get(httpd_req_t *req)
         "<section id=bridge role=tabpanel><table id=st></table>\n"
         "<form method=post action=/zone><p><label for=z>NetLink Zone server, as an IP address or URL (leave blank for none)</label><br>"
         "<input id=z name=zone maxlength=120 placeholder='http://192.168.1.50:8080' autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
+        "<p><label for=pn>Your name in the zone's lobby (1-16 letters, digits, - or _)</label><br>"
+        "<input id=pn name=player maxlength=16 pattern='[A-Za-z0-9_\\-]+' autocomplete=off autocapitalize=none autocorrect=off spellcheck=false></p>\n"
         "<p><button id=zs disabled>Save and restart</button></p></form><p><button id=rs>Restart bridge</button></p></section>\n"
         "<section id=log role=tabpanel><pre id=lg></pre><button id=lc>Clear log</button> <a href=/log download=saturn-bridge-log.txt>Download log</a></section>\n"
         "<section id=wifi role=tabpanel><p>2.4 GHz networks only.</p><form method=post action=/save>\n"
@@ -915,8 +924,9 @@ static esp_err_t page_get(httpd_req_t *req)
         "show(location.hash.slice(1)||(location.hostname=='192.168.4.1'?'wifi':'call'));\n"
         "async function poll(){try{\n"
         "let t=await(await fetch('/status',{cache:'no-store'})).text(),tb=ct;ct.textContent=st.textContent='';\n"
-        "for(let l of t.split('\\n')){if(!l){tb=st;continue}let i=l.indexOf('\\t'),r=tb.insertRow();r.insertCell().textContent=l.slice(0,i);r.insertCell().textContent=l.slice(i+1)}\n"
-        "if(zs.disabled){z.value=(/^NetLink Zone\\t(\\S+)/m.exec(t)||['',''])[1];zs.disabled=false}\n"
+        "for(let l of t.split('\\n')){if(!l){tb=st;continue}let i=l.indexOf('\\t'),r=tb.insertRow(),k=l.slice(0,i),v=l.slice(i+1);r.insertCell().textContent=k;let c=r.insertCell();"
+        "if(k=='Lobby'){let a=document.createElement('a');a.href=v;a.target='_blank';a.rel='noreferrer';a.textContent='See who is there, pick an opponent';c.append(a)}else c.textContent=v}\n"
+        "if(zs.disabled){z.value=(/^NetLink Zone\\t(\\S+)/m.exec(t)||['',''])[1];pn.value=(/^Player\\t(\\S+)/m.exec(t)||['',''])[1];zs.disabled=false}\n"
         "if(ib.disabled){let m=/^IP (?:settings\\tmanual: |address\\t)([\\d.]+), netmask ([\\d.]+), gateway ([\\d.]+), DNS ([\\d.]+)/m.exec(t);"
         "if(m)[i0,i1,i2,i3].forEach((e,i)=>e.value=m[i+1]);im.checked=/^IP settings\\tmanual/m.test(t);mf.disabled=!im.checked;ib.disabled=false}\n"
         "rc.textContent=/^Recording\\ton/m.test(t)?'Stop recording':'Record a call';\n"
@@ -969,7 +979,7 @@ static void row(char *out, size_t cap, size_t *n, const char *fmt, ...)
 // One "label<TAB>value" line per row, for the page's tables: the call rows, an empty line, the bridge rows.
 static esp_err_t status_get(httpd_req_t *req)
 {
-    char out[2048], a[16], b[16];  // a and b: one formatted size or time each per row
+    char out[2560], a[16], b[16];  // a and b: one formatted size or time each per row
     size_t n = 0;
     int64_t up = esp_timer_get_time() / 1000000, since = (esp_timer_get_time() - line_since) / 1000000;
     row(out, sizeof(out), &n, "Phone line\t%s, for %s\n", line_state, fmt_duration(a, sizeof(a), since));
@@ -990,6 +1000,8 @@ static esp_err_t status_get(httpd_req_t *req)
     } else {
         row(out, sizeof(out), &n, "Data\tno call answered since the bridge started\n");
     }
+    if (zone_url[0] && zone_key[0])  // the page makes it a link
+        row(out, sizeof(out), &n, "Lobby\t%s/netlink/players?key=%s&name=%s\n", zone_url, zone_key, player);
     row(out, sizeof(out), &n, "Recording\t%s, %s of %s\n", recording ? "on" : "off", fmt_size(a, sizeof(a), rec_used),
         fmt_size(b, sizeof(b), REC_SIZE));
     row(out, sizeof(out), &n, "\n");  // the call rows above, the bridge rows below
@@ -1021,6 +1033,7 @@ static esp_err_t status_get(httpd_req_t *req)
     for (int i = 0; i < n_redirects; i++)
         row(out, sizeof(out), &n, "URL redirect\thttp://%s%s to %s\n", redirects[i].host, redirects[i].path, redirects[i].to);
     if (zone_url[0]) row(out, sizeof(out), &n, "NetLink Zone\t%s (asked first for every number dialed)\n", zone_url);
+    if (player[0]) row(out, sizeof(out), &n, "Player\t%s\n", player);
     row(out, sizeof(out), &n, "Name on network\t%s\n", hostname[0] ? hostname : CONFIG_LWIP_LOCAL_HOSTNAME);
     row(out, sizeof(out), &n, "Setup network\t%s\n", portal ? "open: SaturnBridge-Setup" : "closed");
     row(out, sizeof(out), &n, "Free memory\t%s, lowest %s\n", fmt_size(a, sizeof(a), esp_get_free_heap_size()),
@@ -1170,6 +1183,7 @@ static bool save_config(const char *ssid, const char *pass, const char *zone, co
     json_put(f, "web_user", web_user, ",");
     json_put(f, "web_password", web_pass, ",");
     json_put(f, "netlink_zone", zone, ",");
+    json_put(f, "player", player, ",");
     json_put_strings(f, "dns_override", dns_items[0], sizeof(dns_items[0]), n_items, "");
     fputs("}\n", f);
     if (fclose(f)) return false;
@@ -1208,12 +1222,15 @@ static esp_err_t page_save(httpd_req_t *req)
 // The NetLink Zone form. A restart applies it: load_config also sends www.sega.com to the zone.
 static esp_err_t zone_save(httpd_req_t *req)
 {
-    char body[512], form[3 * 127 + 1], zone[sizeof(zone_url)];
+    char body[512], form[3 * 127 + 1], zone[sizeof(zone_url)], name[sizeof(player)] = "";
     if (!read_form(req, body, sizeof(body))) return ESP_OK;
     if (httpd_query_key_value(body, "zone", form, sizeof(form)) != ESP_OK || !url_decode(form) ||
         !zone_url_parse(form, zone, sizeof(zone)))
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                                    "Use an IP address or a http:// URL, such as 192.168.1.50:8080 (no https)");
+    if (httpd_query_key_value(body, "player", name, sizeof(name)) != ESP_OK || (name[0] && !player_ok(name)))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Name must be 1-16 letters, digits, - or _, or empty");
+    strcpy(player, name);
     if (!save_config(wifi_ssid, wifi_pass, zone, ip_text))
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Could not save");
     ESP_LOGI(TAG, "NetLink Zone set to '%s' from the web page, restarting", zone);
@@ -1324,7 +1341,7 @@ static void start_home_page(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = 2;  // 4 sockets in all, leaving room for a game call
     cfg.lru_purge_enable = true;
-    cfg.stack_size = 6144;  // status_get's buffer
+    cfg.stack_size = 6656;  // status_get's buffer
     cfg.max_uri_handlers = PAGES;
     if (httpd_start(&home, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Settings page failed to start");
@@ -1444,7 +1461,7 @@ static void start_setup_portal(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 4;  // the server itself uses 3, dns_task 1
     cfg.lru_purge_enable = true;  // phones leave idle connections open
-    cfg.stack_size = 6144;  // status_get's buffer
+    cfg.stack_size = 6656;  // status_get's buffer
     cfg.max_uri_handlers = PAGES;
     ESP_ERROR_CHECK(httpd_start(&portal, &cfg));
     for (size_t i = 0; i < PAGES; i++) httpd_register_uri_handler(portal, &pages[i]);
@@ -1502,6 +1519,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));  // power save can hold back game packets for 100 ms or more
+    snprintf(zone_key, sizeof(zone_key), "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());  // Wi-Fi is on: true random
     setup_password(setup_pass);
     if (!configured || !xSemaphoreTake(wifi_up, pdMS_TO_TICKS(60000))) {
         start_setup_portal();

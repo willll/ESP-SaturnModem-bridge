@@ -283,6 +283,9 @@ int main(void)
     assert(!hostname_ok("") && !hostname_ok("-a") && !hostname_ok("a-") && !hostname_ok("my bridge") &&
            !hostname_ok("bridge.local") && !hostname_ok("A12345678901234567890123456789012"));
 
+    assert(player_ok("Anna") && player_ok("a-b_4") && player_ok("A234567890123456"));
+    assert(!player_ok("") && !player_ok("my name") && !player_ok("a&key=1") && !player_ok("A2345678901234567"));
+
     // Manual IP settings: address, netmask, gateway, DNS server
     static const struct { char s[4][16]; bool ok; } ips[] = {
         {{"192.168.1.50", "255.255.255.0", "192.168.1.1", "8.8.8.8"}, true},

@@ -322,6 +322,12 @@ bool hostname_ok(const char *s)
     return true;
 }
 
+bool player_ok(const char *s)
+{
+    size_t n = strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+    return n >= 1 && n <= 16 && !s[n];
+}
+
 bool basic_auth_ok(const char *header, const char *user, const char *pass)
 {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

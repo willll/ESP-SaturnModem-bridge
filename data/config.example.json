@@ -9,5 +9,6 @@
   "web_user": "",
   "web_password": "",
   "netlink_zone": "",
+  "player": "",
   "dns_override": []
 }

@@ -115,6 +115,7 @@ they are if you don't need them:
 | `ip_address`, `netmask`, `gateway`, `dns_server` | A fixed IPv4 address: fill in all four. Leave `ip_address` empty for DHCP. Also on the Wi-Fi tab of the bridge's page |
 | `hostname` | The bridge's name in your router's device list |
 | `web_user`, `web_password` | Login for the bridge's page on your network. Empty: any user name, with the setup password |
+| `player` | Your name in the zone's lobby: 1-16 letters, digits, `-` or `_`. Also on the Bridge tab |
 | `netlink_zone` | Address of a [netlink-zone](https://github.com/willll/netlink-zone) server, for its game lobby. Also on the Bridge tab of the bridge's page |
 | `dns_override` | Sends names or URLs the Saturn looks up somewhere else |
 
