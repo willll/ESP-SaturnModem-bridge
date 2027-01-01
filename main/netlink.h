@@ -44,6 +44,9 @@ void json_put_strings(FILE *f, const char *key, const char *items, size_t size, 
 bool hostname_ok(const char *s);
 // True for a player name NetLink Zone's lobby takes: 1-16 letters, digits, '-' or '_'.
 bool player_ok(const char *s);
+
+// Makes such a name out of the login a Saturn dials in with: up to the '@', without what a name can't have. "" if nothing is left.
+void login_name(const char *login, size_t len, char name[17]);
 // Manual IP settings as text, a.b.c.d each: address, netmask, gateway, DNS server. Into out; false if one is malformed
 // or the bridge couldn't be reached with them (bad netmask, gateway outside the network, network or broadcast address).
 bool static_ip_parse(const char s[4][16], uint8_t out[4][4]);

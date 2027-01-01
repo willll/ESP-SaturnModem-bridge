@@ -328,6 +328,16 @@ bool player_ok(const char *s)
     return n >= 1 && n <= 16 && !s[n];
 }
 
+void login_name(const char *login, size_t len, char name[17])
+{
+    size_t n = 0;
+    for (size_t i = 0; i < len && login[i] != '@' && n < 16; i++) {
+        char c[2] = {login[i]};
+        if (player_ok(c)) name[n++] = login[i];
+    }
+    name[n] = 0;
+}
+
 bool basic_auth_ok(const char *header, const char *user, const char *pass)
 {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

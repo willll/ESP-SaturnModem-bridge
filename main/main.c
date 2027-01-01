@@ -267,6 +267,20 @@ static char player[17];  // optional "player" in config.json: the name in the zo
 // Tells the zone which calls and lobby page are this bridge's. New at each start, so there is nothing to store.
 static char zone_key[17];
 
+// Asks the zone for a page: the length of its answer in body, or -1.
+static int zone_get(const char *url, char *body, size_t size)
+{
+    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 3000};
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    int n = -1;
+    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
+        esp_http_client_get_status_code(c) == 200)
+        n = esp_http_client_read_response(c, body, size - 1);
+    esp_http_client_cleanup(c);
+    body[n > 0 ? n : 0] = 0;
+    return n;
+}
+
 // Every number dialed asks NetLink Zone first: a game ID it gave out makes the call a game it relays ("relay
 // <port> <token>", with " ring" for the 0 of a Saturn started by its Wait link); anything else (404, no zone) leaves
 // the call to dial_parse: PPP or a direct game code. A patched disc's #0XX# or #NXX# is only for the zone.
@@ -275,14 +289,7 @@ static void zone_dial(const char *number, struct dial *d)
     char url[256], body[64], asked[32];
     if (!zone_number(number, asked)) return;
     snprintf(url, sizeof(url), "%s/netlink/dial?number=%s&key=%s&name=%s", zone_url, asked, zone_key, player);
-    esp_http_client_config_t cfg = {.url = url, .timeout_ms = 3000};
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    int n = -1;
-    if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
-        esp_http_client_get_status_code(c) == 200)
-        n = esp_http_client_read_response(c, body, sizeof(body) - 1);
-    esp_http_client_cleanup(c);
-    body[n > 0 ? n : 0] = 0;
+    zone_get(url, body, sizeof(body));
     if (relay_parse(body, d)) {
         ESP_LOGI(TAG, "NetLink Zone: %s is a game", number);
         set_line("NetLink Zone game %s", number);
@@ -660,9 +667,37 @@ static void serve_netlink(const struct dial *d)
     escape_and_hang_up();
 }
 
+#if !PAP_SUPPORT
+#error "sdkconfig.esp32s3 is older than sdkconfig.defaults: delete it and build again"
+#endif
+static char login[17];          // the name the Saturn logged in with, for the zone's lobby
+static volatile bool login_new;  // the zone does not know it yet
+
+// Called by lwIP in place of its own check (see CMakeLists.txt): any login is good. The password is not looked at.
+int __wrap_auth_check_passwd(ppp_pcb *pcb, char *user, unsigned userlen, char *passwd, unsigned passwdlen,
+                             const char **msg, int *msglen)
+{
+    login_name(user, userlen, login);
+    login_new = true;
+    *msg = "";
+    *msglen = 0;
+    return 1;
+}
+
+// Tells the zone who dialed in. The name in the settings wins.
+static void zone_login(void)
+{
+    const char *name = player[0] ? player : login;
+    if (!zone_url[0] || !name[0]) return;
+    char url[192], body[8];
+    snprintf(url, sizeof(url), "%s/netlink/login?name=%s", zone_url, name);
+    ESP_LOGI(TAG, "NetLink Zone: %s %s", name, zone_get(url, body, sizeof(body)) >= 0 ? "logged in" : "not logged in");
+}
+
 static void serve_ppp(void)
 {
     if (!answer(true)) return;
+    login_new = false;
     set_line("internet call, starting PPP");
     in_ppp = true;
     esp_netif_dns_info_t dns;
@@ -676,6 +711,10 @@ static void serve_ppp(void)
     // Ends on LCP terminate, the modem's NO CARRIER, LCP echo timeout, Hang up on the web page, or if PPP never
     // comes up.
     for (int s = 0; !xSemaphoreTake(ppp_done, pdMS_TO_TICKS(1000));) {
+        if (login_new) {
+            login_new = false;
+            zone_login();
+        }
         if (hung_up() || (!ppp_up && ++s % 60 == 0)) {
             LOCK_TCPIP_CORE();
             ppp_close(ppp, 1);
@@ -1532,7 +1571,7 @@ void app_main(void)
     start_home_page();
     if (n_overrides) xTaskCreate(dns_proxy_task, "dns_proxy", 4096, NULL, 5, NULL);
 
-    // PPP server: ESP is 192.168.167.1, Saturn gets 192.168.167.2. No PAP/CHAP required.
+    // PPP server: ESP is 192.168.167.1, Saturn gets 192.168.167.2. It is asked for a PAP login, but may refuse.
     ip4_addr_t addr;
     LOCK_TCPIP_CORE();
     ppp = pppos_create(&ppp_netif, ppp_output_cb, ppp_status_cb, NULL);
@@ -1540,6 +1579,9 @@ void app_main(void)
     ppp_set_ipcp_ouraddr(ppp, &addr);
     IP4_ADDR(&addr, 192, 168, 167, 2);
     ppp_set_ipcp_hisaddr(ppp, &addr);
+    ppp_set_auth(ppp, PPPAUTHTYPE_PAP, "", "");  // lwIP asks for no login, then ends the call, unless it has one itself
+    ppp_set_auth_required(ppp, 1);
+    ppp->settings.null_login = 1;  // a Saturn that refuses to log in gets in all the same
     UNLOCK_TCPIP_CORE();
 
     const usb_host_config_t host_cfg = {.intr_flags = ESP_INTR_FLAG_LEVEL1};

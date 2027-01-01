@@ -283,6 +283,13 @@ int main(void)
     assert(!hostname_ok("") && !hostname_ok("-a") && !hostname_ok("a-") && !hostname_ok("my bridge") &&
            !hostname_ok("bridge.local") && !hostname_ok("A12345678901234567890123456789012"));
 
+    char name[17];
+    login_name("rob", 3, name), assert(!strcmp(name, "rob"));
+    login_name("robXX", 3, name), assert(!strcmp(name, "rob"));  // not ended by a 0
+    login_name("j. doe&x=1@sega.net", 19, name), assert(!strcmp(name, "jdoex1"));
+    login_name("abcdefghijklmnopqrst", 20, name), assert(!strcmp(name, "abcdefghijklmnop"));
+    login_name("\xe9 @x", 4, name), assert(!name[0]);
+    login_name("", 0, name), assert(!name[0]);
     assert(player_ok("Anna") && player_ok("a-b_4") && player_ok("A234567890123456"));
     assert(!player_ok("") && !player_ok("my name") && !player_ok("a&key=1") && !player_ok("A2345678901234567"));
 
