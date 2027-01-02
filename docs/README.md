@@ -22,7 +22,8 @@ bottom edge with J3 to its right, and J2 near the right edge.
 
 A built bridge, with the inducer inside the modem (see [that alternative](#alternative-inducer-inside-the-modem-case),
 so no U3, R1, C2 or J2 here): the DevKit (an ESP32-S3-N16R8) in its sockets, J1 and J3 on USB-A breakouts, D2-D4
-(red, yellow, green) below them, and C1, D1 and the LED resistors.
+below them, and C1, D1 and the LED resistors. On this board the D3 and D4 colours are the other way round from the BOM:
+yellow is D3 (Wi-Fi) and green is D4 (call).
 
 | Assembled | Without the DevKit | Underside |
 |:-:|:-:|:-:|
