@@ -1,10 +1,17 @@
-"""PlatformIO, before `upload` and `uploadfs`: asks the running bridge to put the modem to rest and restart
+"""PlatformIO, before each build: has the firmware's build date made again.
+
+Before `upload` and `uploadfs`: asks the running bridge to put the modem to rest and restart
 into the chip's flashing mode itself (flash_request_task in main/main.c). Without it, esptool's reset cuts the
 modem off mid dial tone and it hangs until power-cycled. A board on older firmware just doesn't answer: the
 upload goes on as before after 3 s."""
 import time
+from pathlib import Path
 
 Import("env")  # noqa: F821, given by PlatformIO
+
+# ESP-IDF compiles the date into this file once, and later builds would keep it: the bridge's page then shows an old one.
+# shortcut: only PlatformIO's builds, do the same in CMakeLists.txt if anybody releases one made with idf.py
+Path(env.subst("$BUILD_DIR"), "esp_app_format", "esp_app_desc.c.o").unlink(missing_ok=True)
 
 REQUEST = b"\r\nsaturn-bridge flash\r\n"
 ANSWER = b"Flash requested"
